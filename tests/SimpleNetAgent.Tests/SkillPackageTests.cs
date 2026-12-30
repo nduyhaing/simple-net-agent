@@ -64,4 +64,16 @@ public class SkillPackageTests
             }
         return result.ToArray();
     }
+
+    [Fact]
+    public void An_exported_skill_can_be_added_again()
+    {
+        var skill = new SkillPackage("Refunds: \"fast\"", "'Quoted' # and: more", "# Steps\n\n---\nDone.",
+            new Dictionary<string, string> { ["notes/a.txt"] = "A", ["../../evil.txt"] = "B" });
+
+        var again = SkillPackage.Read(skill.ToZip());
+
+        Assert.Equal((skill.Name, skill.Description, skill.Body), (again.Name, again.Description, again.Body));
+        Assert.Equal(["notes/a.txt"], again.Files.Keys);
+    }
 }

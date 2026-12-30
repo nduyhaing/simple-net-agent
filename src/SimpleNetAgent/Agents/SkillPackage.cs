@@ -48,6 +48,27 @@ public sealed record SkillPackage(string Name, string Description, string Body, 
         }
     }
 
+    /// <summary>The skill as a zip archive that <see cref="Read"/> accepts again.</summary>
+    public byte[] ToZip()
+    {
+        using var result = new MemoryStream();
+        using (var archive = new ZipArchive(result, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            // As block text, a value needs no quoting, whatever characters it has.
+            Add("SKILL.md", $"---\nname: >-\n  {Name}\ndescription: >-\n  {Description}\n---\n\n{Body}\n");
+            // A path that leads out of the archive could overwrite other files where it is unpacked.
+            foreach (var (path, text) in Files.Where(f => !f.Key.Contains(':') && f.Key.Split('/', '\\').All(part => part is not ("" or "." or ".."))))
+                Add(path, text);
+
+            void Add(string path, string text)
+            {
+                using var stream = archive.CreateEntry(path).Open();
+                stream.Write(StrictUtf8.GetBytes(text));
+            }
+        }
+        return result.ToArray();
+    }
+
     /// <summary>Counts the bytes that really come out, because the sizes an archive claims can be false.</summary>
     private static byte[] Unpack(ZipArchiveEntry entry, ref int budget)
     {
@@ -92,9 +113,10 @@ public sealed record SkillPackage(string Name, string Description, string Body, 
         var at = Array.FindIndex(lines, line => line.StartsWith(key + ":", StringComparison.Ordinal));
         if (at < 0) return "";
         var value = lines[at][(key.Length + 1)..].Trim();
-        if (value is ">" or "|" or ">-" or "|-" or ">+" or "|+") value = "";
+        var block = value is ">" or "|" or ">-" or "|-" or ">+" or "|+";
+        if (block) value = "";
         var more = lines.Skip(at + 1).TakeWhile(line => line.Length == 0 || char.IsWhiteSpace(line[0])).Select(line => line.Trim());
         value = string.Join(' ', more.Prepend(value).Where(part => part.Length > 0));
-        return value.Length >= 2 && value[0] is '"' or '\'' && value[^1] == value[0] ? value[1..^1] : value;
+        return !block && value.Length >= 2 && value[0] is '"' or '\'' && value[^1] == value[0] ? value[1..^1] : value;
     }
 }

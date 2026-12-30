@@ -35,7 +35,16 @@ public static class SkillApi
             }
         });
 
+        skills.MapGet("/{id:guid}", async (Guid id, Store store, CancellationToken ct) =>
+            await store.FindSkillAsync(id, ct) is { } skill ? Results.Ok(skill) : Results.NotFound());
+
+        skills.MapGet("/{id:guid}/export", async (Guid id, Store store, CancellationToken ct) =>
+            await store.FindSkillAsync(id, ct) is { } skill ? Results.File(skill.ToZip(), "application/zip", FileName(skill.Name)) : Results.NotFound());
+
         skills.MapDelete("/{id:guid}", async (Guid id, Store store, CancellationToken ct) =>
             await store.DeleteSkillAsync(id, ct) ? Results.NoContent() : Results.NotFound());
     }
+
+    private static string FileName(string skill) =>
+        string.Concat(skill.Select(c => char.IsLetterOrDigit(c) || c is '-' or '_' ? c : '-')).Trim('-') is { Length: > 0 } name ? name + ".zip" : "skill.zip";
 }

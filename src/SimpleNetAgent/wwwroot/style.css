@@ -128,6 +128,11 @@ dialog {
   background: var(--bg);
   color: var(--text);
 }
+#viewer-dialog { width: min(800px, calc(100vw - 32px)); }
+#viewer-body { max-height: 65dvh; overflow-y: auto; }
+#viewer-body .plain { white-space: pre-wrap; }
+#viewer-actions { margin: 0; }
+a.button { text-decoration: none; }
 table { width: 100%; margin: 0 0 16px; border-collapse: collapse; font-size: 14px; }
 th, td { padding: 4px 6px; border-bottom: 1px solid var(--line); text-align: right; font-variant-numeric: tabular-nums; }
 th:first-child, td:first-child { text-align: left; overflow-wrap: anywhere; }

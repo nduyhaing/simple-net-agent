@@ -697,11 +697,31 @@ async function saveMcp(data) {
 
 // ---- Skills ----
 
+/** Shows something to read in a dialog of its own, with buttons or links for what can be done with it. */
+function showViewer(title, content, actions = []) {
+  $('viewer-title').textContent = title;
+  $('viewer-body').replaceChildren(...content);
+  $('viewer-actions').replaceChildren(...actions);
+  $('viewer-dialog').showModal();
+  $('viewer-body').scrollTop = 0;
+}
+
+async function viewSkill(id) {
+  const skill = await api(`/api/skills/${id}`);
+  const files = Object.entries(skill.files).map(([path, text]) => {
+    const node = element('details', '');
+    node.append(element('summary', path), element('pre', text));
+    return node;
+  });
+  showViewer(skill.name, [element('p', skill.description, { className: 'activity' }), ...render(skill.body), ...files],
+    [element('a', 'Export', { href: `/api/skills/${id}/export`, download: '', className: 'button' })]);
+}
+
 async function loadSkills() {
   state.skills = await api('/api/skills');
   fillList($('skills'), state.skills, 'No skills', skill => {
     const row = element('li', '');
-    row.append(element('span', skill.name, { title: skill.description }), removeButton(`Delete skill ${skill.name}`, async () => {
+    row.append(element('button', skill.name, { type: 'button', title: skill.description, onclick: guardForm($('skills-form'), () => viewSkill(skill.id)) }), removeButton(`Delete skill ${skill.name}`, async () => {
       if (!confirm(`Delete the skill "${skill.name}"? Agents lose it.`)) return;
       await api(`/api/skills/${skill.id}`, 'DELETE');
       await loadSkills();
@@ -782,6 +802,7 @@ $('test-mcp').onclick = guardForm($('mcp-form'), async () => {
   } catch (error) { $('mcp-tools').textContent = ''; throw error; }
 });
 $('open-skills').onclick = guard(async () => { await loadSkills(); $('skills-dialog').showModal(); });
+$('close-viewer').onclick = () => $('viewer-dialog').close();
 $('close-skills').onclick = () => $('skills-dialog').close();
 $('skill-file').onchange = guardForm($('skills-form'), async () => {
   const [file] = $('skill-file').files;

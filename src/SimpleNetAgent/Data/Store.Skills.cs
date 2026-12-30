@@ -44,6 +44,13 @@ public sealed partial class Store
     public async Task<string?> ReadSkillFileAsync(Guid skillId, string path, CancellationToken ct) =>
         (await QueryAsync("SELECT content FROM skill_files WHERE skill_id = $1 AND path = $2", r => r.GetString(0), ct, skillId, path)).FirstOrDefault();
 
+    public async Task<Agents.SkillPackage?> FindSkillAsync(Guid id, CancellationToken ct)
+    {
+        if ((await ListSkillsAsync(ct)).Find(s => s.Id == id) is not { } skill) return null;
+        var files = await QueryAsync("SELECT path, content FROM skill_files WHERE skill_id = $1 ORDER BY path", r => (Path: r.GetString(0), Text: r.GetString(1)), ct, id);
+        return new(skill.Name, skill.Description, skill.Body, files.ToDictionary(f => f.Path, f => f.Text));
+    }
+
     /// <summary>Deletes the skill and takes it away from the agents that used it.</summary>
     public async Task<bool> DeleteSkillAsync(Guid id, CancellationToken ct) => (await QueryAsync("""
         WITH freed AS (UPDATE agents SET skills = array_remove(skills, $1) WHERE $1 = ANY (skills))
