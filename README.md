@@ -17,7 +17,8 @@ Azure OpenAI and other model services.
 - **Long chats** stay usable: their older part is summarized for the model.
 - **Chat** with streaming replies, attached files and pictures, automatic titles, history, search, ratings,
   share links and personal preferences.
-- **Access** by account, role and agent, with optional guests who need no account.
+- **Access** by account, role and agent, with two-step sign-in, optional self-registration and guests who need no
+  account.
 - **Administration** of users, models, tools and skills, with token statistics.
 
 ## Architecture
@@ -41,7 +42,8 @@ PostgreSQL holds everything else: accounts, agents, chats, documents and their v
 - [Microsoft Agent Framework](https://github.com/microsoft/agent-framework) and Microsoft.Extensions.AI
 - [Model Context Protocol C# SDK](https://github.com/modelcontextprotocol/csharp-sdk)
 - PostgreSQL 17 with [pgvector](https://github.com/pgvector/pgvector)
-- [PdfPig](https://github.com/UglyToad/PdfPig) for reading PDF files
+- [PdfPig](https://github.com/UglyToad/PdfPig) for reading PDF files and
+  [QRCoder](https://github.com/Shane32/QRCoder) for the two-step sign-in picture
 - Plain HTML, CSS and JavaScript, with no build step
 - Docker Compose on Rancher Desktop
 
@@ -155,13 +157,31 @@ other services. Files from the older part stay available as long as there is roo
 ## Accounts and access
 
 People sign in with a name and password. Administrators create the accounts, give them roles, and decide for each
-agent who can use it: everyone who signs in, only certain roles, or everybody including guests.
+agent who can use it, also for several people at once under **Roles**: everyone who signs in, only certain roles, or everybody including guests.
 
 - Chats are private to their owner. Administrators cannot open them in the app; they see ratings, comments and
   token counts.
 - A share link shows a chat as it was when the link was made. It expires, and its owner can withdraw it.
 - Guests' chats are not stored. Behind Docker all guests look like one address, so they share one limit.
 - API keys and access tokens are stored encrypted and never sent back to the browser.
+
+### Self-registration
+
+Under **Users**, administrators choose whether people can create their own account: not at all, which is the default,
+after an administrator approves, or at once. New accounts are never administrators and have no roles, but once active
+they can use every agent open to everyone who signs in.
+
+### Two-step sign-in
+
+With **Two-step sign-in**, signing in also takes a code from an authenticator app such as Google Authenticator or
+Microsoft Authenticator. The app then shows 10 recovery codes, once. Keep them somewhere safe.
+
+An administrator can turn it off under **Users** for somebody who lost the phone. If the only administrator has lost
+both the phone and the recovery codes, run this in the project folder, with the right name at the end:
+
+```powershell
+docker compose exec db psql -U agent -d agent -c "UPDATE users SET two_factor_secret = NULL, recovery_codes = '{}' WHERE name = 'admin'"
+```
 
 ## Knowledge
 
@@ -171,7 +191,8 @@ Administrators add knowledge under **Documents**, sorted into folders if they li
 - **Add web page** copies the text of a public page as it is at that moment.
 - **Add text** keeps text you paste.
 
-The arrow next to a document downloads the original. Documents added before this existed have none.
+Click a document to read the text the agent works with, which also shows whether a file was read correctly. The arrow
+downloads the original. Documents added before this existed have none.
 
 The app splits them into passages and searches those in two ways: by meaning, with vectors, and by the words they
 contain, which finds names and product codes. Scanned PDFs hold only pictures and are refused.
@@ -185,6 +206,9 @@ contain, which finds names and product codes. Scanned PDFs hold only pictures an
 | `read_web_page` | Public pages only; refuses this computer and the local network |
 | `web_search` | Appears once `BRAVE_SEARCH_API_KEY` is set |
 | MCP servers | Added under **MCP**, over Streamable HTTP |
+
+An agent gets all tools of its MCP servers unless you pick some with **Choose tools** in its settings. Tools the server
+adds later then stay off.
 
 For an MCP server on this computer, use `http://host.docker.internal:<port>/...` as its address.
 
