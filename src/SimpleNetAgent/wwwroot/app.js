@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-const state = { user: null, info: null, users: [], editingUserId: null, agents: [], agentId: null, conversationId: null, editingId: null, reply: null };
+const state = { user: null, info: null, users: [], editingUserId: null, providers: [], editingProviderId: null, agents: [], agentId: null, conversationId: null, editingId: null, reply: null };
 
 // ---- Helpers ----
 
@@ -231,9 +231,9 @@ async function loadAgents(preferredId) {
   state.agents = await api('/api/agents');
   $('agent').replaceChildren(...state.agents.map(a => element('option', a.name, { value: a.id })));
   const next = state.agents.find(a => a.id === preferredId) ?? state.agents[0];
-  send.disabled = !next;
+  $('send').disabled = !next;
   if (next) await selectAgent(next.id);
-  else messages.replaceChildren(element('p', 'No agent is available to you yet. Ask an administrator.', { className: 'welcome' }));
+  else $('messages').replaceChildren(element('p', 'No agent is available to you yet. Ask an administrator.', { className: 'welcome' }));
 }
 
 function checkboxes(container, name, options, selected, emptyText) {
@@ -244,7 +244,8 @@ function checkboxes(container, name, options, selected, emptyText) {
   }) : [element('span', emptyText, { className: 'activity' })]));
 }
 
-function editAgent(agent) {
+async function editAgent(agent) {
+  await loadProviders();
   state.editingId = agent?.id ?? null;
   const form = $('agent-form');
   $('agent-dialog-title').textContent = agent ? 'Edit agent' : 'New agent';
@@ -253,6 +254,12 @@ function editAgent(agent) {
   checkboxes($('helpers'), 'helpers',
     state.agents.filter(a => a.id !== agent?.id).map(a => ({ value: a.id, label: a.name, title: a.description })),
     agent?.helpers ?? [], 'Create another agent first.');
+  const models = state.providers.flatMap(p => p.models.map(m => ({ value: JSON.stringify([p.id, m]), label: `${p.name}: ${m}` })));
+  form.elements.model.replaceChildren(
+    element('option', `Default (${state.info.chatModel})`, { value: '' }),
+    ...models.map(m => element('option', m.label, { value: m.value })));
+  form.elements.model.value = agent?.providerId ? JSON.stringify([agent.providerId, agent.model]) : '';
+  form.elements.temperature.value = agent?.temperature ?? '';
   form.elements.access.value = agent?.access ?? 'members';
   form.elements.roles.value = agent?.roles.join(', ') ?? '';
   form.querySelector('.error').hidden = true;
@@ -261,12 +268,16 @@ function editAgent(agent) {
 }
 
 async function saveAgent(data) {
+  const [providerId, model] = data.get('model') ? JSON.parse(data.get('model')) : [null, null];
   const saved = await api(state.editingId ? `/api/agents/${state.editingId}` : '/api/agents', state.editingId ? 'PUT' : 'POST', {
     name: data.get('name'),
     description: data.get('description'),
     instructions: data.get('instructions'),
     tools: data.getAll('tools'),
     helpers: data.getAll('helpers'),
+    providerId,
+    model,
+    temperature: data.get('temperature') === '' ? null : Number(data.get('temperature')),
     access: data.get('access'),
     roles: splitRoles(data.get('roles')),
   });
@@ -326,6 +337,62 @@ async function saveUser(data) {
   editUser(null);
 }
 
+// ---- Model providers ----
+
+function editProvider(provider) {
+  state.editingProviderId = provider?.id ?? null;
+  const form = $('provider-form');
+  const kinds = state.info.providerKinds;
+  form.elements.kind.replaceChildren(...kinds.map(k => element('option', k.label, { value: k.id })));
+  $('provider-title').textContent = provider ? `Edit ${provider.name}` : 'New provider';
+  form.elements.kind.value = provider?.kind ?? kinds[0].id;
+  form.elements.name.value = provider?.name ?? kinds[0].label;
+  form.elements.endpoint.value = provider?.endpoint ?? kinds[0].endpoint;
+  form.elements.models.value = provider?.models.join('\n') ?? '';
+  form.elements.apiKey.value = '';
+  form.elements.apiKey.placeholder = provider?.hasKey ? 'Leave empty to keep the current one' : '';
+  form.querySelector('.error').hidden = true;
+  $('list-models').hidden = !provider;
+}
+
+function changeKind() {
+  if (state.editingProviderId) return;
+  const form = $('provider-form');
+  const kind = state.info.providerKinds.find(k => k.id === form.elements.kind.value);
+  form.elements.name.value = kind.label;
+  form.elements.endpoint.value = kind.endpoint;
+}
+
+async function loadProviders() {
+  state.providers = await api('/api/providers');
+  fillList($('providers'), state.providers, 'Only the default provider from .env', provider => {
+    const row = element('li', '');
+    row.append(element('button', provider.name, { type: 'button', onclick: () => editProvider(provider) }));
+    const remove = removeButton(`Delete provider ${provider.name}`, () => {});
+    remove.onclick = guardForm($('provider-form'), async () => {
+      if (!confirm(`Delete the provider "${provider.name}"?`)) return;
+      await api(`/api/providers/${provider.id}`, 'DELETE');
+      await loadProviders();
+      editProvider(null);
+    });
+    row.append(remove);
+    return row;
+  });
+}
+
+async function saveProvider(data) {
+  const id = state.editingProviderId;
+  const saved = await api(id ? `/api/providers/${id}` : '/api/providers', id ? 'PUT' : 'POST', {
+    kind: data.get('kind'),
+    name: data.get('name'),
+    endpoint: data.get('endpoint'),
+    apiKey: data.get('apiKey'),
+    models: data.get('models').split('\n'),
+  });
+  await loadProviders();
+  editProvider(saved);
+}
+
 function showGate(needsSetup) {
   $('gate').hidden = false;
   $('gate-text').textContent = needsSetup ? 'Create the administrator account. The password needs at least 10 characters.' : 'Sign in to continue.';
@@ -346,6 +413,15 @@ $('open-users').onclick = guard(async () => { await loadUsers(); editUser(null);
 $('new-user').onclick = () => editUser(null);
 $('close-users').onclick = () => $('users-dialog').close();
 $('user-form').onsubmit = guardForm($('user-form'), saveUser);
+$('open-providers').onclick = guard(async () => { await loadProviders(); editProvider(null); $('providers-dialog').showModal(); });
+$('new-provider').onclick = () => editProvider(null);
+$('close-providers').onclick = () => $('providers-dialog').close();
+$('provider-form').onsubmit = guardForm($('provider-form'), saveProvider);
+$('provider-form').elements.kind.onchange = changeKind;
+$('list-models').onclick = guardForm($('provider-form'), async () => {
+  const models = await api(`/api/providers/${state.editingProviderId}/models`, 'POST');
+  $('provider-form').elements.models.value = models.join('\n');
+});
 $('open-password').onclick = () => { $('password-form').reset(); $('password-form').querySelector('.error').hidden = true; $('password-dialog').showModal(); };
 $('close-password').onclick = () => $('password-dialog').close();
 $('password-form').onsubmit = guardForm($('password-form'), async data => {
@@ -364,8 +440,8 @@ $('input').onkeydown = event => {
 };
 $('agent').onchange = guard(() => selectAgent($('agent').value));
 $('new-chat').onclick = guard(() => openChat(null));
-$('new-agent').onclick = () => editAgent(null);
-$('edit-agent').onclick = () => editAgent(state.agents.find(a => a.id === state.agentId));
+$('new-agent').onclick = guard(() => editAgent(null));
+$('edit-agent').onclick = guard(() => editAgent(state.agents.find(a => a.id === state.agentId)));
 $('agent-form').onsubmit = guardForm($('agent-form'), saveAgent);
 $('cancel-agent').onclick = () => $('agent-dialog').close();
 $('delete-agent').onclick = guard(deleteAgent);

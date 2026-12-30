@@ -41,6 +41,7 @@
 
     <h2 id="me"></h2>
     <div class="row">
+      <button id="open-providers" type="button" data-admin>Models</button>
       <button id="open-users" type="button" data-admin>Users</button>
       <button id="open-password" type="button">Password</button>
       <button id="sign-out" type="button">Sign out</button>
@@ -63,6 +64,8 @@
       <label>Name <input name="name" required maxlength="100"></label>
       <label>Description <input name="description" maxlength="300" placeholder="Tells other agents when to ask this one"></label>
       <label>Instructions <textarea name="instructions" rows="6"></textarea></label>
+      <label>Model <select name="model"></select></label>
+      <label>Temperature <input name="temperature" type="number" min="0" max="2" step="0.1" placeholder="Model default"></label>
       <fieldset><legend>Tools</legend><div id="tools"></div></fieldset>
       <fieldset><legend>Can ask these agents</legend><div id="helpers"></div></fieldset>
       <label>Who can use it
@@ -97,6 +100,27 @@
         <button id="new-user" type="button">New user</button>
         <span class="spacer"></span>
         <button id="close-users" type="button">Close</button>
+        <button class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="providers-dialog">
+    <h2>Model providers</h2>
+    <ul id="providers"></ul>
+    <form id="provider-form">
+      <h2 id="provider-title"></h2>
+      <label>Kind <select name="kind"></select></label>
+      <label>Name <input name="name" required maxlength="100"></label>
+      <label>Address <input name="endpoint" type="url" required></label>
+      <label>API key <input name="apiKey" type="password" autocomplete="off"></label>
+      <label>Models, one per line <textarea name="models" rows="4" required></textarea></label>
+      <p class="error" role="alert" hidden></p>
+      <div class="row">
+        <button id="new-provider" type="button">New provider</button>
+        <button id="list-models" type="button">Get models</button>
+        <span class="spacer"></span>
+        <button id="close-providers" type="button">Close</button>
         <button class="primary">Save</button>
       </div>
     </form>

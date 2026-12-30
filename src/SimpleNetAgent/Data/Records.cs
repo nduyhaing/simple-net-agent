@@ -1,8 +1,13 @@
 namespace SimpleNetAgent.Data;
 
-public sealed record AgentRecord(Guid Id, string Name, string Description, string Instructions, string[] Tools, Guid[] Helpers, string Access, string[] Roles);
+/// <param name="ProviderId">Null uses the default provider and model from the settings.</param>
+public sealed record AgentRecord(
+    Guid Id, string Name, string Description, string Instructions, string[] Tools, Guid[] Helpers, string Access, string[] Roles,
+    Guid? ProviderId = null, string? Model = null, float? Temperature = null);
 
-public sealed record AgentInput(string? Name, string? Description, string? Instructions, string[]? Tools, Guid[]? Helpers, string? Access, string[]? Roles);
+public sealed record AgentInput(
+    string? Name, string? Description, string? Instructions, string[]? Tools, Guid[]? Helpers, string? Access, string[]? Roles,
+    Guid? ProviderId, string? Model, float? Temperature);
 
 public sealed record ConversationRecord(Guid Id, Guid AgentId, Guid? OwnerId, string Title, DateTime UpdatedAt);
 

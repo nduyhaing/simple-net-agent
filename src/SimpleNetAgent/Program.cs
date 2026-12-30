@@ -31,6 +31,7 @@ app.UseAuthorization();
 app.UseRateLimiter();
 app.MapGet("/healthz", () => "ok");
 app.MapAccountApi();
+app.MapProviderApi();
 app.MapAgentApi();
 app.MapChatApi();
 app.Run();

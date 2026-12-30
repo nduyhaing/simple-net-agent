@@ -41,6 +41,12 @@ docker compose down
 
 Your data stays in a Docker volume. `docker compose down --volumes` deletes it.
 
+### Add more models
+
+An administrator can add OpenAI, Azure OpenAI, Anthropic, Google Gemini, Ollama or any other
+OpenAI-compatible service under **Models**, then pick a model for each agent. API keys are stored encrypted.
+Document search always uses the embedding model from `.env`.
+
 ## Develop
 
 ```powershell

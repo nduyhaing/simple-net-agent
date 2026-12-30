@@ -19,6 +19,7 @@ public static class AgentApi
             llm.Provider,
             llm.ChatModel,
             llm.EmbeddingModel,
+            ProviderKinds = ProviderKinds.All,
             Tools = ToolBox.All.Values.Select(t => new { t.Name, t.Description }),
         }).RequireAuthorization();
 
@@ -88,8 +89,17 @@ public static class AgentApi
         if (!AgentAccess.IsValid(access))
             return Results.Problem($"'{access}' is not a kind of access.", statusCode: 400);
 
+        var provider = input.ProviderId is { } providerId ? await store.FindProviderAsync(providerId, ct) : null;
+        if (input.ProviderId is not null && provider is null)
+            return Results.Problem("That provider no longer exists.", statusCode: 400);
+        if (provider is not null && !provider.Models.Contains(input.Model))
+            return Results.Problem($"Choose one of the models of {provider.Name}.", statusCode: 400);
+        if (input.Temperature is < 0 or > 2)
+            return Results.Problem("The temperature goes from 0 to 2.", statusCode: 400);
+
         var agent = new AgentRecord(id, input.Name.Trim(), input.Description?.Trim() ?? "", input.Instructions?.Trim() ?? "",
-            [.. tools.Distinct()], [.. (input.Helpers ?? []).Where(h => h != id).Distinct()], access, AccountApi.CleanRoles(input.Roles));
+            [.. tools.Distinct()], [.. (input.Helpers ?? []).Where(h => h != id).Distinct()], access, AccountApi.CleanRoles(input.Roles),
+            provider?.Id, provider is null ? null : input.Model, input.Temperature);
         await store.SaveAgentAsync(agent, ct);
         return Results.Ok(agent);
     }
