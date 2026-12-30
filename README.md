@@ -1,5 +1,7 @@
 # Simple Net Agent
 
+[![CI](https://github.com/nduyhaing/simple-net-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/nduyhaing/simple-net-agent/actions/workflows/ci.yml)
+
 A small AI agent platform in .NET that you run yourself. It works offline with a local model in Ollama, or with
 Azure OpenAI and other model services.
 
@@ -193,6 +195,9 @@ Run the tests in a container:
 ```powershell
 docker build --target test .
 ```
+
+GitHub Actions does the same for every push to `main` and every pull request. It also starts the app with its
+database and searches the whole history for passwords and keys.
 
 `dotnet test` works too, unless Windows Smart App Control blocks the freshly built files (error `0x800711C7`).
 
