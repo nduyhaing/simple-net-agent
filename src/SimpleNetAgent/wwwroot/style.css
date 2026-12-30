@@ -58,7 +58,7 @@ li button.disabled { text-decoration: line-through; }
 
 select, dialog input:not([type=checkbox]), dialog textarea { width: 100%; }
 #new-chat { width: 100%; margin-top: 16px; }
-.row { display: flex; gap: 8px; margin-top: 8px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .spacer { flex: 1; }
 .button { display: inline-block; color: var(--text) !important; }
 #upload { position: absolute; width: 1px; height: 1px; padding: 0; opacity: 0; }

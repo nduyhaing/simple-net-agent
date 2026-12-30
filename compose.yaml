@@ -13,6 +13,7 @@ services:
       - app-keys:/keys # Keeps people signed in when the container is replaced.
     environment:
       ConnectionStrings__Postgres: Host=db;Database=agent;Username=agent;Password=${POSTGRES_PASSWORD}
+      Tools__BraveApiKey: ${BRAVE_SEARCH_API_KEY:-}
       Llm__Provider: ${LLM_PROVIDER:-ollama}
       Llm__Ollama__BaseUrl: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       Llm__Ollama__ChatModel: ${OLLAMA_CHAT_MODEL:-qwen3.5:2b}

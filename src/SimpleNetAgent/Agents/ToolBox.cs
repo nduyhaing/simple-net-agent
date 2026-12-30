@@ -6,15 +6,24 @@ using SimpleNetAgent.Knowledge;
 namespace SimpleNetAgent.Agents;
 
 /// <summary>Tools an agent can be given. Add a method and list it in <see cref="All"/> to offer a new one.</summary>
-public static class ToolBox
+public sealed class ToolBox
 {
     public const string SearchToolName = "search_documents";
 
-    public static IReadOnlyDictionary<string, AIFunction> All { get; } = new[]
+    public ToolBox(WebTools web)
     {
-        AIFunctionFactory.Create(CurrentTime, "current_time"),
-        AIFunctionFactory.Create(Calculate, "calculate"),
-    }.ToDictionary(tool => tool.Name);
+        List<AIFunction> tools =
+        [
+            AIFunctionFactory.Create(CurrentTime, "current_time"),
+            AIFunctionFactory.Create(Calculate, "calculate"),
+            AIFunctionFactory.Create(web.WeatherAsync, "weather"),
+            AIFunctionFactory.Create(web.ReadPageAsync, "read_web_page"),
+        ];
+        if (web.CanSearch) tools.Add(AIFunctionFactory.Create(web.SearchAsync, "web_search"));
+        All = tools.ToDictionary(tool => tool.Name);
+    }
+
+    public IReadOnlyDictionary<string, AIFunction> All { get; }
 
     [Description("Gets the current date and time.")]
     private static string CurrentTime([Description("IANA time zone, for example Asia/Ho_Chi_Minh. Defaults to UTC.")] string? timeZone = null)

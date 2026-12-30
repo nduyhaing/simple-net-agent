@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-const state = { user: null, info: null, users: [], editingUserId: null, providers: [], editingProviderId: null, agents: [], agentId: null, conversationId: null, editingId: null, reply: null };
+const state = { user: null, info: null, users: [], editingUserId: null, providers: [], editingProviderId: null, mcpServers: [], editingMcpId: null, agents: [], agentId: null, conversationId: null, editingId: null, reply: null };
 
 // ---- Helpers ----
 
@@ -125,6 +125,8 @@ async function send() {
         answer ??= addMessage('assistant', '');
         answer.textContent += data.text;
         answer.scrollIntoView({ block: 'end' });
+      } else if (type === 'warning') {
+        activity.before(element('div', data.message, { className: 'message activity' }));
       } else if (type === 'error') {
         throw new Error(data.message);
       } else if (type === 'done') {
@@ -245,7 +247,7 @@ function checkboxes(container, name, options, selected, emptyText) {
 }
 
 async function editAgent(agent) {
-  await loadProviders();
+  await Promise.all([loadProviders(), loadMcpServers()]);
   state.editingId = agent?.id ?? null;
   const form = $('agent-form');
   $('agent-dialog-title').textContent = agent ? 'Edit agent' : 'New agent';
@@ -254,6 +256,8 @@ async function editAgent(agent) {
   checkboxes($('helpers'), 'helpers',
     state.agents.filter(a => a.id !== agent?.id).map(a => ({ value: a.id, label: a.name, title: a.description })),
     agent?.helpers ?? [], 'Create another agent first.');
+  checkboxes($('agent-mcp'), 'mcpServers', state.mcpServers.map(s => ({ value: s.id, label: s.name, title: s.endpoint })),
+    agent?.mcpServers ?? [], 'Add a server under MCP first.');
   const models = state.providers.flatMap(p => p.models.map(m => ({ value: JSON.stringify([p.id, m]), label: `${p.name}: ${m}` })));
   form.elements.model.replaceChildren(
     element('option', `Default (${state.info.chatModel})`, { value: '' }),
@@ -275,6 +279,7 @@ async function saveAgent(data) {
     instructions: data.get('instructions'),
     tools: data.getAll('tools'),
     helpers: data.getAll('helpers'),
+    mcpServers: data.getAll('mcpServers'),
     providerId,
     model,
     temperature: data.get('temperature') === '' ? null : Number(data.get('temperature')),
@@ -393,6 +398,49 @@ async function saveProvider(data) {
   editProvider(saved);
 }
 
+// ---- MCP servers ----
+
+function editMcp(server) {
+  state.editingMcpId = server?.id ?? null;
+  const form = $('mcp-form');
+  form.reset();
+  $('mcp-title').textContent = server ? `Edit ${server.name}` : 'New server';
+  form.elements.name.value = server?.name ?? '';
+  form.elements.endpoint.value = server?.endpoint ?? '';
+  form.elements.token.placeholder = server?.hasToken ? 'Leave empty to keep the current one' : 'Only if the server needs one';
+  form.querySelector('.error').hidden = true;
+  $('mcp-tools').textContent = '';
+  $('test-mcp').hidden = !server;
+}
+
+async function loadMcpServers() {
+  state.mcpServers = await api('/api/mcp-servers');
+  fillList($('mcp-servers'), state.mcpServers, 'No servers', server => {
+    const row = element('li', '');
+    row.append(element('button', server.name, { type: 'button', onclick: () => editMcp(server) }));
+    const remove = removeButton(`Delete server ${server.name}`, () => {});
+    remove.onclick = guardForm($('mcp-form'), async () => {
+      if (!confirm(`Delete the server "${server.name}"? Agents lose its tools.`)) return;
+      await api(`/api/mcp-servers/${server.id}`, 'DELETE');
+      await loadMcpServers();
+      editMcp(null);
+    });
+    row.append(remove);
+    return row;
+  });
+}
+
+async function saveMcp(data) {
+  const id = state.editingMcpId;
+  const saved = await api(id ? `/api/mcp-servers/${id}` : '/api/mcp-servers', id ? 'PUT' : 'POST', {
+    name: data.get('name'),
+    endpoint: data.get('endpoint'),
+    token: data.get('token'),
+  });
+  await loadMcpServers();
+  editMcp(saved);
+}
+
 function showGate(needsSetup) {
   $('gate').hidden = false;
   $('gate-text').textContent = needsSetup ? 'Create the administrator account. The password needs at least 10 characters.' : 'Sign in to continue.';
@@ -413,6 +461,17 @@ $('open-users').onclick = guard(async () => { await loadUsers(); editUser(null);
 $('new-user').onclick = () => editUser(null);
 $('close-users').onclick = () => $('users-dialog').close();
 $('user-form').onsubmit = guardForm($('user-form'), saveUser);
+$('open-mcp').onclick = guard(async () => { await loadMcpServers(); editMcp(null); $('mcp-dialog').showModal(); });
+$('new-mcp').onclick = () => editMcp(null);
+$('close-mcp').onclick = () => $('mcp-dialog').close();
+$('mcp-form').onsubmit = guardForm($('mcp-form'), saveMcp);
+$('test-mcp').onclick = guardForm($('mcp-form'), async () => {
+  $('mcp-tools').textContent = 'Connecting…';
+  try {
+    const tools = await api(`/api/mcp-servers/${state.editingMcpId}/tools`, 'POST');
+    $('mcp-tools').textContent = tools.length ? `Tools: ${tools.map(t => t.name).join(', ')}` : 'The server has no tools.';
+  } catch (error) { $('mcp-tools').textContent = ''; throw error; }
+});
 $('open-providers').onclick = guard(async () => { await loadProviders(); editProvider(null); $('providers-dialog').showModal(); });
 $('new-provider').onclick = () => editProvider(null);
 $('close-providers').onclick = () => $('providers-dialog').close();

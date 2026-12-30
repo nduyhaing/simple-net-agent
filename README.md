@@ -4,6 +4,7 @@ A small AI agent app in .NET. It runs on your own computer in Rancher Desktop an
 a local model (Ollama) or Azure OpenAI.
 
 - Create agents with their own instructions and tools
+- Give an agent tools: weather, web pages, web search and any MCP server
 - Give an agent text documents to answer from
 - Let one agent ask others for help
 - Chat with streaming replies and saved history
@@ -46,6 +47,17 @@ Your data stays in a Docker volume. `docker compose down --volumes` deletes it.
 An administrator can add OpenAI, Azure OpenAI, Anthropic, Google Gemini, Ollama or any other
 OpenAI-compatible service under **Models**, then pick a model for each agent. API keys are stored encrypted.
 Document search always uses the embedding model from `.env`.
+
+### Add tools
+
+- `weather` uses [Open-Meteo](https://open-meteo.com/), which is free without a key for non-commercial use only.
+- `read_web_page` reads public pages. It refuses addresses on this computer and the local network.
+- `web_search` appears once `BRAVE_SEARCH_API_KEY` is set in `.env`.
+- **MCP** (administrators only) connects tools from MCP servers over Streamable HTTP. For a server on this
+  computer, use `http://host.docker.internal:<port>/...` as the address.
+
+Tools can send parts of a chat to other services, and a web page can try to mislead the model. Give an agent
+only the tools it needs, and connect only MCP servers you trust.
 
 ## Develop
 

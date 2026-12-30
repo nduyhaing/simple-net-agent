@@ -1,5 +1,6 @@
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
+using ModelContextProtocol.Client;
 using SimpleNetAgent.Auth;
 using SimpleNetAgent.Data;
 using SimpleNetAgent.Knowledge;
@@ -7,33 +8,77 @@ using SimpleNetAgent.Llm;
 
 namespace SimpleNetAgent.Agents;
 
-/// <summary>Turns a stored agent into a runnable one: instructions, chosen tools, documents and helper agents.</summary>
-public sealed class AgentBuilder(Store store, KnowledgeBase knowledge, ChatClients clients, LlmConnection llm)
+/// <summary>An agent ready to answer, with the MCP connections its tools need. Dispose it after the reply.</summary>
+public sealed class RunnableAgent : IAsyncDisposable
 {
-    public async Task<AIAgent> BuildAsync(AgentRecord agent, CurrentUser user, CancellationToken ct)
+    internal List<McpClient> Connections { get; } = [];
+    public List<string> Warnings { get; } = [];
+    public AIAgent Agent { get; internal set; } = null!;
+
+    public async ValueTask DisposeAsync()
     {
-        var tools = await OwnToolsAsync(agent, ct);
-        var position = 0;
-        foreach (var helperId in agent.Helpers.Where(id => id != agent.Id).Distinct())
+        foreach (var connection in Connections)
+            await connection.DisposeAsync();
+    }
+}
+
+/// <summary>Turns a stored agent into a runnable one: instructions, chosen tools, documents and helper agents.</summary>
+public sealed class AgentBuilder(
+    Store store, KnowledgeBase knowledge, ChatClients clients, LlmConnection llm, ToolBox toolBox, McpConnector mcp, ILogger<AgentBuilder> log)
+{
+    public async Task<RunnableAgent> BuildAsync(AgentRecord agent, CurrentUser user, CancellationToken ct)
+    {
+        var result = new RunnableAgent();
+        try
         {
-            if (await store.FindAgentAsync(helperId, ct) is not { } helper || !user.CanUse(helper))
-                continue;
-            // A helper gets its own tools but no helpers, so agents can never call each other in a loop.
-            var runnable = await CreateAsync(helper, await OwnToolsAsync(helper, ct), ct);
-            tools.Add(runnable.AsAIFunction(new AIFunctionFactoryOptions
+            var tools = await OwnToolsAsync(agent, result, ct);
+            var position = 0;
+            foreach (var helperId in agent.Helpers.Where(id => id != agent.Id).Distinct())
             {
-                Name = $"ask_helper_{++position}",
-                Description = $"Asks the agent \"{helper.Name}\". {helper.Description}",
-            }));
+                if (await store.FindAgentAsync(helperId, ct) is not { } helper || !user.CanUse(helper))
+                    continue;
+                // A helper gets its own tools but no helpers, so agents can never call each other in a loop.
+                var runnable = await CreateAsync(helper, await OwnToolsAsync(helper, result, ct), ct);
+                tools.Add(runnable.AsAIFunction(new AIFunctionFactoryOptions
+                {
+                    Name = $"ask_helper_{++position}",
+                    Description = $"Asks the agent \"{helper.Name}\". {helper.Description}",
+                }));
+            }
+            result.Agent = await CreateAsync(agent, tools, ct);
+            return result;
         }
-        return await CreateAsync(agent, tools, ct);
+        catch
+        {
+            await result.DisposeAsync();
+            throw;
+        }
     }
 
-    private async Task<List<AITool>> OwnToolsAsync(AgentRecord agent, CancellationToken ct)
+    private async Task<List<AITool>> OwnToolsAsync(AgentRecord agent, RunnableAgent result, CancellationToken ct)
     {
-        List<AITool> tools = [.. agent.Tools.Where(ToolBox.All.ContainsKey).Select(name => ToolBox.All[name])];
+        List<AITool> tools = [.. agent.Tools.Where(toolBox.All.ContainsKey).Select(name => toolBox.All[name])];
         if ((await store.ListDocumentsAsync(agent.Id, llm.EmbeddingModel, ct)).Any(d => d.Searchable))
             tools.Add(ToolBox.SearchDocuments(knowledge, agent.Id));
+
+        var position = 0;
+        foreach (var serverId in agent.McpServers ?? [])
+        {
+            position++;
+            if (await store.FindMcpServerAsync(serverId, ct) is not { } server) continue;
+            try
+            {
+                var (client, offered) = await mcp.ConnectAsync(server, ct);
+                result.Connections.Add(client);
+                tools.AddRange(offered.Select(tool => tool.WithName(McpConnector.ToolName(position, tool.Name))).DistinctBy(tool => tool.Name));
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                // One broken server should not take the whole agent down.
+                log.LogWarning(ex, "Connecting to MCP server {ServerId} failed", serverId);
+                result.Warnings.Add($"The MCP server \"{server.Name}\" could not be used, so its tools are missing from this reply.");
+            }
+        }
         return tools;
     }
 

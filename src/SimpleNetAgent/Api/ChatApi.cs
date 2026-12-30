@@ -14,7 +14,7 @@ public static class ChatApi
     public sealed record ChatInput(Guid AgentId, Guid? ConversationId, string? Message);
 
     /// <summary>
-    /// Streams one reply as server-sent events: <c>tool</c> and <c>text</c> as they happen,
+    /// Streams one reply as server-sent events: <c>warning</c>, <c>tool</c> and <c>text</c> as they happen,
     /// then <c>done</c> (with the conversation id) or <c>error</c>.
     /// </summary>
     public static void MapChatApi(this IEndpointRouteBuilder app) => app.MapPost("/api/chat", ChatAsync).RequireAuthorization();
@@ -41,9 +41,11 @@ public static class ChatApi
 
         try
         {
-            var agent = await builder.BuildAsync(record, user, ct);
+            await using var runnable = await builder.BuildAsync(record, user, ct);
+            foreach (var message in runnable.Warnings)
+                await SendAsync("warning", new { message });
             var answer = new StringBuilder();
-            await foreach (var update in agent.RunStreamingAsync(messages, cancellationToken: ct))
+            await foreach (var update in runnable.Agent.RunStreamingAsync(messages, cancellationToken: ct))
             {
                 foreach (var call in update.Contents.OfType<FunctionCallContent>())
                     await SendAsync("tool", new { call.Name });

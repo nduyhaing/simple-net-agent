@@ -14,13 +14,13 @@ public static class AgentApi
 
     public static void MapAgentApi(this IEndpointRouteBuilder app)
     {
-        app.MapGet("/api/info", (LlmConnection llm) => new
+        app.MapGet("/api/info", (LlmConnection llm, ToolBox toolBox) => new
         {
             llm.Provider,
             llm.ChatModel,
             llm.EmbeddingModel,
             ProviderKinds = ProviderKinds.All,
-            Tools = ToolBox.All.Values.Select(t => new { t.Name, t.Description }),
+            Tools = toolBox.All.Values.Select(t => new { t.Name, t.Description }),
         }).RequireAuthorization();
 
         var signedIn = app.MapGroup("/api/agents").RequireAuthorization();
@@ -35,10 +35,11 @@ public static class AgentApi
                 : Results.Ok(all.Where(user.CanUse).Select(a => new { a.Id, a.Name, a.Description }));
         });
 
-        agents.MapPost("/", (AgentInput input, Store store, CancellationToken ct) => SaveAsync(Guid.NewGuid(), input, store, ct));
+        agents.MapPost("/", (AgentInput input, Store store, ToolBox toolBox, CancellationToken ct) =>
+            SaveAsync(Guid.NewGuid(), input, store, toolBox, ct));
 
-        agents.MapPut("/{id:guid}", async (Guid id, AgentInput input, Store store, CancellationToken ct) =>
-            await store.FindAgentAsync(id, ct) is null ? Results.NotFound() : await SaveAsync(id, input, store, ct));
+        agents.MapPut("/{id:guid}", async (Guid id, AgentInput input, Store store, ToolBox toolBox, CancellationToken ct) =>
+            await store.FindAgentAsync(id, ct) is null ? Results.NotFound() : await SaveAsync(id, input, store, toolBox, ct));
 
         agents.MapDelete("/{id:guid}", async (Guid id, Store store, CancellationToken ct) =>
             await store.DeleteAgentAsync(id, ct) ? Results.NoContent() : Results.NotFound());
@@ -77,12 +78,12 @@ public static class AgentApi
             await store.FindConversationAsync(id, ct) is { } c && c.OwnerId == user.Id && await store.DeleteConversationAsync(id, ct) ? Results.NoContent() : Results.NotFound());
     }
 
-    private static async Task<IResult> SaveAsync(Guid id, AgentInput input, Store store, CancellationToken ct)
+    private static async Task<IResult> SaveAsync(Guid id, AgentInput input, Store store, ToolBox toolBox, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(input.Name))
             return Results.Problem("An agent needs a name.", statusCode: 400);
         var tools = input.Tools ?? [];
-        if (tools.FirstOrDefault(t => !ToolBox.All.ContainsKey(t)) is { } unknown)
+        if (tools.FirstOrDefault(t => !toolBox.All.ContainsKey(t)) is { } unknown)
             return Results.Problem($"There is no tool called '{unknown}'.", statusCode: 400);
 
         var access = input.Access ?? AgentAccess.Members;
@@ -97,9 +98,13 @@ public static class AgentApi
         if (input.Temperature is < 0 or > 2)
             return Results.Problem("The temperature goes from 0 to 2.", statusCode: 400);
 
+        var mcpServers = (input.McpServers ?? []).Distinct().ToArray();
+        if (mcpServers.Except((await store.ListMcpServersAsync(ct)).Select(s => s.Id)).Any())
+            return Results.Problem("That MCP server no longer exists.", statusCode: 400);
+
         var agent = new AgentRecord(id, input.Name.Trim(), input.Description?.Trim() ?? "", input.Instructions?.Trim() ?? "",
             [.. tools.Distinct()], [.. (input.Helpers ?? []).Where(h => h != id).Distinct()], access, AccountApi.CleanRoles(input.Roles),
-            provider?.Id, provider is null ? null : input.Model, input.Temperature);
+            provider?.Id, provider is null ? null : input.Model, input.Temperature, mcpServers);
         await store.SaveAgentAsync(agent, ct);
         return Results.Ok(agent);
     }
