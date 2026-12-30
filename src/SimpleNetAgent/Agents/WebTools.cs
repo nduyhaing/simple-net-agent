@@ -7,6 +7,10 @@ using System.Text.RegularExpressions;
 
 namespace SimpleNetAgent.Agents;
 
+/// <param name="Title">Empty when the page has none.</param>
+/// <param name="Complete">False when only the start of a very large page was read.</param>
+public sealed record WebPage(string Title, string Text, bool Complete);
+
 /// <summary>Tools that use the internet. Failures come back as text, so the model can explain them or try something else.</summary>
 public sealed partial class WebTools(IConfiguration configuration) : IDisposable
 {
@@ -61,29 +65,53 @@ public sealed partial class WebTools(IConfiguration configuration) : IDisposable
     [Description("Reads the text of a public web page.")]
     public Task<string> ReadPageAsync([Description("Full address, starting with https://")] string address, CancellationToken ct) => TryAsync(async () =>
     {
+        var page = await FetchPageAsync(address, ct);
+        var text = page.Title.Length == 0 ? page.Text : $"Page title: {page.Title}\n{page.Text}";
+        return page.Complete && text.Length <= MaxPageCharacters ? text
+            : text[..Math.Min(text.Length, MaxPageCharacters)] + "\n[The page continues, but only the start is shown.]";
+    }, ct);
+
+    /// <summary>Reads a page to keep it as a document. Throws <see cref="FormatException"/>, with a message for people, when it cannot.</summary>
+    public async Task<WebPage> ImportPageAsync(string address, CancellationToken ct)
+    {
+        try
+        {
+            var page = await FetchPageAsync(address, ct);
+            return page.Complete ? page : throw new FormatException($"The page is larger than {MaxPageBytes / 1_000_000} MB.");
+        }
+        catch (Exception ex) when (ex is not FormatException && Explain(ex, ct) is { } reason)
+        {
+            throw new FormatException(reason, ex);
+        }
+    }
+
+    private async Task<WebPage> FetchPageAsync(string address, CancellationToken ct)
+    {
         if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
-            return "The address must start with http:// or https://.";
+            throw new FormatException("The address must start with http:// or https://.");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct); // HttpClient's own limit ends with the headers.
         timeout.CancelAfter(_http.Timeout);
         using var response = await _http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         response.EnsureSuccessStatusCode();
         var type = response.Content.Headers.ContentType?.MediaType ?? "";
         if (!type.StartsWith("text/", StringComparison.Ordinal) && type is not ("application/json" or "application/xhtml+xml" or "application/xml"))
-            return $"This is not a text page but '{type}'.";
+            throw new FormatException($"This is not a text page but '{type}'.");
 
         await using var body = await response.Content.ReadAsStreamAsync(timeout.Token);
-        var buffer = new byte[MaxPageBytes];
+        var buffer = new byte[MaxPageBytes + 1]; // One more than allowed, to notice larger pages.
         var length = await body.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, timeout.Token);
-        var raw = PageEncoding(response.Content.Headers.ContentType?.CharSet).GetString(buffer, 0, length);
-        var text = type.Contains("html", StringComparison.Ordinal) ? PageToText(raw) : raw.Trim();
-        return text.Length <= MaxPageCharacters ? text : text[..MaxPageCharacters] + "\n[The page continues, but only the start is shown.]";
-    }, ct);
+        var raw = PageEncoding(response.Content.Headers.ContentType?.CharSet).GetString(buffer, 0, Math.Min(length, MaxPageBytes));
+        var complete = length <= MaxPageBytes;
+        return type.Contains("html", StringComparison.Ordinal) ? new(TitleOf(raw), ToText(raw), complete) : new("", raw.Trim(), complete);
+    }
 
     internal static string PageToText(string html)
     {
-        var title = Title().Match(html);
-        return title.Success ? $"Page title: {ToText(title.Groups[1].Value)}\n{ToText(html)}" : ToText(html);
+        var title = TitleOf(html);
+        return title.Length == 0 ? ToText(html) : $"Page title: {title}\n{ToText(html)}";
     }
+
+    private static string TitleOf(string html) => Title().Match(html) is { Success: true } title ? ToText(title.Groups[1].Value) : "";
 
     internal static string ToText(string html)
     {
@@ -109,15 +137,21 @@ public sealed partial class WebTools(IConfiguration configuration) : IDisposable
         {
             return await action();
         }
-        catch (HttpRequestException ex)
+        catch (Exception ex) when (Explain(ex, ct) is { } reason)
         {
-            return ex.StatusCode is { } status ? $"The website answered with error {(int)status}." : $"The website could not be reached. {ex.Message}";
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            return "The website took too long to answer.";
+            return reason;
         }
     }
+
+    /// <summary>What to tell people and models about a failure, or null when it is a bug or the user stopped.</summary>
+    private static string? Explain(Exception ex, CancellationToken ct) => ex switch
+    {
+        FormatException => ex.Message,
+        HttpRequestException { StatusCode: { } status } => $"The website answered with error {(int)status}.",
+        HttpRequestException or IOException => $"The website could not be reached. {ex.Message}",
+        OperationCanceledException when !ct.IsCancellationRequested => "The website took too long to answer.",
+        _ => null,
+    };
 
     /// <summary>WMO weather codes, as Open-Meteo reports them.</summary>
     private static string Sky(JsonElement code) => code.ValueKind != JsonValueKind.Number ? "unknown" : code.GetInt32() switch

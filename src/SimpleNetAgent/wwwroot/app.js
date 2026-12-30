@@ -321,6 +321,31 @@ async function upload() {
   }
 }
 
+/** Sets up a dialog that adds one document from what its form says. */
+function documentDialog(kind) {
+  const form = $(`${kind}-form`);
+  const dialog = $(`${kind}-dialog`);
+  $(`open-${kind}`).onclick = () => {
+    form.reset();
+    form.querySelector('.error').hidden = true;
+    dialog.showModal();
+  };
+  form.querySelector('[data-close]').onclick = () => dialog.close();
+  form.onsubmit = guardForm(form, async data => {
+    const save = form.querySelector('.primary');
+    save.disabled = true;
+    save.textContent = 'Indexing…';
+    try {
+      await api(`/api/agents/${state.agentId}/documents/${kind}`, 'POST', { ...Object.fromEntries(data), folder: $('folder').value });
+    } finally {
+      save.disabled = false;
+      save.textContent = 'Add';
+    }
+    dialog.close();
+    await loadDocuments();
+  });
+}
+
 // ---- Agents ----
 
 async function selectAgent(id) {
@@ -706,6 +731,8 @@ $('agent-form').onsubmit = guardForm($('agent-form'), saveAgent);
 $('cancel-agent').onclick = () => $('agent-dialog').close();
 $('delete-agent').onclick = guard(deleteAgent);
 $('upload').onchange = guard(upload);
+documentDialog('page');
+documentDialog('text');
 
 guard(async () => {
   const session = await api('/api/session');

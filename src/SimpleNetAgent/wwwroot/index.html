@@ -40,9 +40,13 @@
     <div data-admin>
     <h2>Documents</h2>
     <ul id="documents"></ul>
-    <label>Folder for new files <input id="folder" maxlength="200" placeholder="Optional" list="folders"></label>
+    <label>Folder for new documents <input id="folder" maxlength="200" placeholder="Optional" list="folders"></label>
     <datalist id="folders"></datalist>
+    <div class="row">
     <label class="button" for="upload">Add files</label>
+    <button id="open-page" type="button">Add web page</button>
+    <button id="open-text" type="button">Add text</button>
+    </div>
     <input id="upload" type="file" multiple accept=".pdf,.docx,.txt,.md,.csv,.json,.html,.xml,.log">
     </div>
 
@@ -240,6 +244,34 @@
       <span class="spacer"></span>
       <button id="close-stats" type="button">Close</button>
     </div>
+  </dialog>
+
+  <dialog id="page-dialog">
+    <form id="page-form">
+      <h2>Add a web page</h2>
+      <p>Copies the text of a public page as it is now. Later changes to the page are not followed.</p>
+      <label>Address <input name="address" type="url" required placeholder="https://example.com/help"></label>
+      <p class="error" role="alert" hidden></p>
+      <div class="row">
+        <span class="spacer"></span>
+        <button type="button" data-close>Cancel</button>
+        <button class="primary">Add</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="text-dialog">
+    <form id="text-form">
+      <h2>Add text</h2>
+      <label>Name <input name="name" required maxlength="150"></label>
+      <label>Text <textarea name="text" rows="10" required></textarea></label>
+      <p class="error" role="alert" hidden></p>
+      <div class="row">
+        <span class="spacer"></span>
+        <button type="button" data-close>Cancel</button>
+        <button class="primary">Add</button>
+      </div>
+    </form>
   </dialog>
 
   <dialog id="password-dialog">

@@ -23,9 +23,14 @@ public static class DocumentReader
             ".html" or ".htm" => WebTools.PageToText(ReadText(content)),
             _ => ReadText(content),
         };
+        return Clean(text, "No text was found in this file. Scanned pages are pictures and cannot be read.");
+    }
+
+    /// <summary>Checks text from any source before it is stored.</summary>
+    public static string Clean(string text, string emptyMessage)
+    {
         text = text.Replace("\0", "").Trim(); // PostgreSQL cannot store the null character.
-        if (text.Length == 0)
-            throw new FormatException("No text was found in this file. Scanned pages are pictures and cannot be read.");
+        if (text.Length == 0) throw new FormatException(emptyMessage);
         return text.Length <= MaxCharacters ? text : throw TooLong();
     }
 

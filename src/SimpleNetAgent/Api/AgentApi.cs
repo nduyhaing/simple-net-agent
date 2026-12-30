@@ -1,3 +1,4 @@
+using System.Text;
 using SimpleNetAgent.Agents;
 using SimpleNetAgent.Auth;
 using SimpleNetAgent.Data;
@@ -11,6 +12,8 @@ public static class AgentApi
     private const int MaxDocumentBytes = 20_000_000;
 
     public sealed record FolderInput(string? Folder);
+    public sealed record TextInput(string? Name, string? Text, string? Folder);
+    public sealed record PageInput(string? Address, string? Folder);
 
     public static void MapAgentApi(this IEndpointRouteBuilder app)
     {
@@ -49,6 +52,18 @@ public static class AgentApi
 
         agents.MapGet("/{id:guid}/documents", (Guid id, Store store, LlmConnection llm, CancellationToken ct) =>
             store.ListDocumentsAsync(id, llm.EmbeddingModel, ct));
+
+        agents.MapPost("/{id:guid}/documents/text", (Guid id, TextInput input, Store store, KnowledgeBase knowledge, CancellationToken ct) =>
+            AddTextAsync(id, input.Folder, store, knowledge, () => Task.FromResult((input.Name?.Trim() ?? "", input.Text ?? "")), ct));
+
+        agents.MapPost("/{id:guid}/documents/page", (Guid id, PageInput input, Store store, KnowledgeBase knowledge, WebTools web, CancellationToken ct) =>
+            AddTextAsync(id, input.Folder, store, knowledge, async () =>
+            {
+                var address = input.Address?.Trim() ?? "";
+                var page = await web.ImportPageAsync(address, ct);
+                if (page.Text.Length == 0) throw new FormatException("No text was found on this page. It may need a browser to show its content.");
+                return (page.Title.Length == 0 ? new Uri(address).Host : page.Title, $"{page.Title}\nSource: {address}\n\n{page.Text}");
+            }, ct));
 
         // The file is the request body and its name a header. Other websites cannot send such a request with
         // the user's cookie, which they could with a normal form upload.
@@ -89,6 +104,35 @@ public static class AgentApi
 
         agents.MapDelete("/{id:guid}/documents/{documentId:guid}", async (Guid id, Guid documentId, Store store, CancellationToken ct) =>
             await store.DeleteDocumentAsync(id, documentId, ct) ? Results.NoContent() : Results.NotFound());
+    }
+
+    /// <summary>Adds text that did not come as a file. The text itself becomes the file to download.</summary>
+    private static async Task<IResult> AddTextAsync(
+        Guid agentId, string? folderInput, Store store, KnowledgeBase knowledge, Func<Task<(string Name, string Text)>> read, CancellationToken ct)
+    {
+        if (CleanFolder(folderInput) is not { } folder)
+            return FolderTooLong();
+        if (await store.FindAgentAsync(agentId, ct) is null)
+            return Results.NotFound();
+        try
+        {
+            var (title, raw) = await read();
+            var text = DocumentReader.Clean(raw, "The text is empty.");
+            var name = TextFileName(title);
+            return Results.Ok(new { Id = await knowledge.AddAsync(agentId, folder, name, Encoding.UTF8.GetBytes(text), text, ct) });
+        }
+        catch (FormatException ex)
+        {
+            return Results.Problem(ex.Message, statusCode: 400);
+        }
+    }
+
+    internal static string TextFileName(string title)
+    {
+        var name = string.Join(' ', title.Replace("\0", "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        if (name.Length == 0) name = "Untitled";
+        if (name.Length > 150) name = name[..150].TrimEnd();
+        return name.EndsWith(".txt", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".md", StringComparison.OrdinalIgnoreCase) ? name : name + ".txt";
     }
 
     /// <summary>Tidies "a / b/" to "a/b". Returns null when it is too long.</summary>
