@@ -47,6 +47,17 @@ public static class AgentApi
         agents.MapDelete("/{id:guid}", async (Guid id, Store store, CancellationToken ct) =>
             await store.DeleteAgentAsync(id, ct) ? Results.NoContent() : Results.NotFound());
 
+        // The copy starts as a draft, so that nobody uses it before it is adjusted. Chats stay with the original.
+        agents.MapPost("/{id:guid}/copy", async (Guid id, Store store, CancellationToken ct) =>
+        {
+            if (await store.FindAgentAsync(id, ct) is not { } original) return Results.NotFound();
+            var name = original.Name.Length <= 90 ? original.Name : original.Name[..90].TrimEnd();
+            var copy = original with { Id = Guid.NewGuid(), Name = $"{name} (copy)", Published = false };
+            await store.SaveAgentAsync(copy, ct);
+            await store.CopyDocumentsAsync(id, copy.Id, ct);
+            return Results.Ok(copy);
+        });
+
         signedIn.MapGet("/{id:guid}/conversations", (Guid id, CurrentUser user, Store store, CancellationToken ct) =>
             store.ListConversationsAsync(id, user.Id, ct));
 

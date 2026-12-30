@@ -823,6 +823,14 @@ $('agent').onchange = guard(() => selectAgent($('agent').value));
 $('new-chat').onclick = guard(() => openChat(null));
 $('new-agent').onclick = guard(() => editAgent(null));
 $('edit-agent').onclick = guard(() => editAgent(state.agents.find(a => a.id === state.agentId)));
+$('copy-agent').onclick = guard(async () => {
+  $('copy-agent').disabled = true;
+  try {
+    const copy = await api(`/api/agents/${state.agentId}/copy`, 'POST');
+    await loadAgents(copy.id);
+    await editAgent(copy);
+  } finally { $('copy-agent').disabled = false; }
+});
 $('agent-form').onsubmit = guardForm($('agent-form'), saveAgent);
 $('cancel-agent').onclick = () => $('agent-dialog').close();
 $('delete-agent').onclick = guard(deleteAgent);

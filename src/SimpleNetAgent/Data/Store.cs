@@ -91,6 +91,28 @@ public sealed partial class Store(NpgsqlDataSource db)
     public async Task<bool> DeleteAgentAsync(Guid id, CancellationToken ct) =>
         await ExecuteAsync("DELETE FROM agents WHERE id = $1", ct, id) > 0;
 
+    /// <summary>Copies the documents of an agent to another one, passages and vectors included, so nothing is indexed again.</summary>
+    public async Task CopyDocumentsAsync(Guid fromAgentId, Guid toAgentId, CancellationToken ct)
+    {
+        await using var connection = await db.OpenConnectionAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+        await RunAsync("CREATE TEMP TABLE copies ON COMMIT DROP AS SELECT id AS old_id, gen_random_uuid() AS new_id FROM documents WHERE agent_id = $1", fromAgentId);
+        await RunAsync("""
+            INSERT INTO documents (id, agent_id, folder, name, embedding_model, created_at)
+            SELECT new_id, $1, folder, name, embedding_model, created_at FROM documents JOIN copies ON old_id = id
+            """, toAgentId);
+        await RunAsync("INSERT INTO document_files (document_id, content) SELECT new_id, content FROM document_files JOIN copies ON old_id = document_id");
+        await RunAsync("INSERT INTO chunks (document_id, position, content, embedding) SELECT new_id, position, content, embedding FROM chunks JOIN copies ON old_id = document_id");
+        await transaction.CommitAsync(ct);
+
+        async Task RunAsync(string sql, params object?[] args)
+        {
+            await using var command = Command(sql, args);
+            command.Connection = connection;
+            await command.ExecuteNonQueryAsync(ct);
+        }
+    }
+
     // ---- Documents ----
 
     public Task<List<DocumentRecord>> ListDocumentsAsync(Guid agentId, string embeddingModel, CancellationToken ct) =>
