@@ -15,7 +15,7 @@ public sealed class ChatTitles(ChatClients clients)
     /// <summary>Returns null when the model gives nothing usable.</summary>
     public async Task<string?> SuggestAsync(AgentRecord agent, string question, string answer, UsageMeter meter, CancellationToken ct)
     {
-        using var client = await clients.ForAgentAsync(agent with { Temperature = null, Thinking = false }, meter, ct);
+        using var client = await clients.ForAgentAsync(agent with { Temperature = null, Thinking = false, MaxTokens = null }, meter, ct);
         var reply = await client.GetResponseAsync(
         [
             new(ChatRole.System, "You name chats. Reply with a title of 2 to 6 words for the chat below, in the language of the question. "

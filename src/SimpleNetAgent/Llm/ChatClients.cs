@@ -59,6 +59,7 @@ public sealed class ChatClients(Store store, LlmConnection fallback, IDataProtec
         meter.Watch(new ReasoningReader(client.GetChatClient(model).AsIChatClient()), model).AsBuilder().ConfigureOptions(options =>
         {
             options.Temperature = agent.Temperature;
+            options.MaxOutputTokens = agent.MaxTokens;
             if (agent.Thinking) options.Reasoning = new() { Effort = ReasoningEffort.Medium };
             // Models in Ollama think unless told not to. Other services refuse the setting for models that cannot think.
             else if (isOllama) options.Reasoning = new() { Effort = ReasoningEffort.None };

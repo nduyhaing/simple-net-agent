@@ -1,13 +1,14 @@
 namespace SimpleNetAgent.Data;
 
 /// <param name="ProviderId">Null uses the default provider and model from the settings.</param>
+/// <param name="MaxTokens">The longest answer, thoughts included. Null leaves it to the model.</param>
 public sealed record AgentRecord(
     Guid Id, string Name, string Description, string Instructions, string[] Tools, Guid[] Helpers, string Access, string[] Roles,
-    Guid? ProviderId = null, string? Model = null, float? Temperature = null, Guid[]? McpServers = null, Guid[]? Skills = null, bool Thinking = false);
+    Guid? ProviderId = null, string? Model = null, float? Temperature = null, Guid[]? McpServers = null, Guid[]? Skills = null, bool Thinking = false, int? MaxTokens = null);
 
 public sealed record AgentInput(
     string? Name, string? Description, string? Instructions, string[]? Tools, Guid[]? Helpers, string? Access, string[]? Roles,
-    Guid? ProviderId, string? Model, float? Temperature, Guid[]? McpServers, Guid[]? Skills, bool? Thinking);
+    Guid? ProviderId, string? Model, float? Temperature, Guid[]? McpServers, Guid[]? Skills, bool? Thinking, int? MaxTokens);
 
 public sealed record ConversationRecord(Guid Id, Guid AgentId, Guid? OwnerId, string Title, DateTime UpdatedAt);
 

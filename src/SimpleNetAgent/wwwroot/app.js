@@ -252,7 +252,8 @@ async function send() {
         answer.replaceChildren(...render(answerText));
         answer.scrollIntoView({ block: 'end' });
       } else if (type === 'warning') {
-        activity.before(element('div', data.message, { className: 'message activity' }));
+        const warning = element('div', data.message, { className: 'message activity' });
+        answer ? answer.after(warning) : activity.before(warning);
       } else if (type === 'error') {
         throw new Error(data.message);
       } else if (type === 'done') {
@@ -474,6 +475,7 @@ async function editAgent(agent) {
     ...models.map(m => element('option', m.label, { value: m.value })));
   form.elements.model.value = agent?.providerId ? JSON.stringify([agent.providerId, agent.model]) : '';
   form.elements.temperature.value = agent?.temperature ?? '';
+  form.elements.maxTokens.value = agent?.maxTokens ?? '';
   form.elements.thinking.checked = agent?.thinking ?? false;
   form.elements.access.value = agent?.access ?? 'members';
   form.elements.roles.value = agent?.roles.join(', ') ?? '';
@@ -495,6 +497,7 @@ async function saveAgent(data) {
     providerId,
     model,
     temperature: data.get('temperature') === '' ? null : Number(data.get('temperature')),
+    maxTokens: data.get('maxTokens') === '' ? null : Number(data.get('maxTokens')),
     thinking: data.has('thinking'),
     access: data.get('access'),
     roles: splitRoles(data.get('roles')),

@@ -135,8 +135,10 @@ public static class ChatApi
 
             var answer = new StringBuilder();
             var thoughts = new StringBuilder();
+            ChatFinishReason? finish = null;
             await foreach (var update in runnable.Agent.RunStreamingAsync(messages, cancellationToken: ct))
             {
+                finish = (update.RawRepresentation as ChatResponseUpdate)?.FinishReason ?? finish;
                 foreach (var call in update.Contents.OfType<FunctionCallContent>())
                     await SendAsync("tool", new { call.Name });
                 foreach (var thought in update.Contents.OfType<TextReasoningContent>().Where(t => t.Text.Length > 0))
@@ -160,12 +162,15 @@ public static class ChatApi
                     new(ChatRole.User, "Those were your thoughts, which I cannot see. Now give me the answer to my question.")];
                 await foreach (var update in client.GetStreamingResponseAsync(conclude, cancellationToken: ct))
                 {
+                    finish = update.FinishReason ?? finish;
                     if (update.Text.Length == 0) continue;
                     answer.Append(update.Text);
                     await SendAsync("text", new { update.Text });
                 }
             }
 
+            if (answer.Length > 0 && finish == ChatFinishReason.Length)
+                await SendAsync("warning", new { message = "The answer stops here because it reached the longest length allowed." });
             if (answer.Length == 0)
                 await SendAsync("error", new { message = "The model returned an empty reply. Please try again." });
             else
