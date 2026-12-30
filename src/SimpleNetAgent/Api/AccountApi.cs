@@ -14,6 +14,9 @@ public static class AccountApi
     public sealed record PasswordChange(string? Current, string? New);
     public sealed record UserInput(string? Name, string? Password, bool IsAdmin, string[]? Roles, bool Disabled);
 
+    /// <param name="Name">The role to change, or null for a new one.</param>
+    public sealed record RoleInput(string? Name, string? NewName, Guid[]? Users);
+
     public static void MapAccountApi(this IEndpointRouteBuilder app)
     {
         app.MapGet("/api/session", async (HttpContext http, Store store, CancellationToken ct) =>
@@ -90,6 +93,34 @@ public static class AccountApi
         users.MapDelete("/{id:guid}", async (Guid id, CurrentUser me, Store store, CancellationToken ct) =>
             id == me.Id ? Results.Problem("You cannot delete your own account.", statusCode: 400)
             : await store.DeleteUserAsync(id, ct) ? Results.NoContent() : Results.NotFound());
+
+        var roles = app.MapGroup("/api/roles").RequireAuthorization(CurrentUser.AdminPolicy);
+
+        roles.MapGet("/", (Store store, CancellationToken ct) => store.ListRolesAsync(ct));
+
+        roles.MapPut("/", async (RoleInput input, Store store, CancellationToken ct) =>
+        {
+            // Commas separate roles in the forms for people and agents.
+            if (CleanRoles([input.NewName ?? ""]) is not [{ Length: <= 50 } newName] || newName.Contains(','))
+                return Results.Problem("A role needs a name of at most 50 characters without commas.", statusCode: 400);
+            var existing = await store.ListRolesAsync(ct);
+            var isNew = string.IsNullOrEmpty(input.Name);
+            if (!isNew && existing.All(r => r.Name != input.Name)) return Results.NotFound();
+            if (newName != input.Name && existing.Any(r => r.Name == newName))
+                return Results.Problem("There already is a role with this name.", statusCode: 409);
+            var members = (input.Users ?? []).Distinct().ToArray();
+            if (isNew && members.Length == 0)
+                return Results.Problem("Give a new role to at least one person.", statusCode: 400);
+            await store.SaveRoleAsync(isNew ? newName : input.Name!, newName, members, ct);
+            return Results.NoContent();
+        });
+
+        // The name can contain a slash, so it is not part of the path.
+        roles.MapDelete("/", async (string name, Store store, CancellationToken ct) =>
+        {
+            await store.DeleteRoleAsync(name, ct);
+            return Results.NoContent();
+        });
     }
 
     private static readonly Lazy<string> UnknownUserHash = new(() => new PasswordHasher<string>().HashPassword("", Guid.NewGuid().ToString()));

@@ -5,6 +5,8 @@ namespace SimpleNetAgent.Data;
 /// <param name="Stamp">Changes with the password, which signs out every older session.</param>
 public sealed record UserRecord(Guid Id, string Name, string PasswordHash, bool IsAdmin, string[] Roles, bool Disabled, Guid Stamp, DateTime CreatedAt);
 
+public sealed record RoleRecord(string Name, Guid[] Users, string[] Agents);
+
 public sealed partial class Store
 {
     private const string UserSchema = """
@@ -83,6 +85,29 @@ public sealed partial class Store
 
     public async Task<bool> DeleteUserAsync(Guid id, CancellationToken ct) =>
         await ExecuteAsync("DELETE FROM users WHERE id = $1", ct, id) > 0;
+
+    // ---- Roles ----
+
+    /// <summary>Roles exist by being given to people or agents. This lists both for each.</summary>
+    public Task<List<RoleRecord>> ListRolesAsync(CancellationToken ct) => QueryAsync("""
+        WITH used AS (SELECT unnest(roles) AS name FROM users UNION SELECT unnest(roles) FROM agents)
+        SELECT name, ARRAY(SELECT u.id FROM users u WHERE used.name = ANY (u.roles) ORDER BY lower(u.name)),
+               ARRAY(SELECT a.name FROM agents a WHERE used.name = ANY (a.roles) ORDER BY lower(a.name))
+        FROM used ORDER BY name
+        """, r => new RoleRecord(r.GetString(0), r.GetFieldValue<Guid[]>(1), r.GetFieldValue<string[]>(2)), ct);
+
+    /// <summary>Gives the role to exactly these people, and renames it everywhere when the new name differs.</summary>
+    public Task SaveRoleAsync(string name, string newName, Guid[] users, CancellationToken ct) => ExecuteAsync("""
+        WITH renamed AS (UPDATE agents SET roles = array_replace(roles, $1, $2) WHERE $1 = ANY (roles) AND $1 <> $2)
+        UPDATE users SET roles = CASE WHEN id = ANY ($3) THEN array_append(array_remove(roles, $1), $2) ELSE array_remove(roles, $1) END
+        WHERE id = ANY ($3) OR $1 = ANY (roles)
+        """, ct, name, newName, users);
+
+    /// <summary>Takes the role away from people and agents. An agent that is left without a role is open to administrators only.</summary>
+    public Task DeleteRoleAsync(string name, CancellationToken ct) => ExecuteAsync("""
+        WITH freed AS (UPDATE agents SET roles = array_remove(roles, $1) WHERE $1 = ANY (roles))
+        UPDATE users SET roles = array_remove(roles, $1) WHERE $1 = ANY (roles)
+        """, ct, name);
 
     private static UserRecord ReadUser(NpgsqlDataReader r) => new(
         r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetBoolean(3), r.GetFieldValue<string[]>(4), r.GetBoolean(5), r.GetGuid(6), r.GetDateTime(7));

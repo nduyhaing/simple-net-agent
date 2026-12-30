@@ -608,6 +608,44 @@ async function saveUser(data) {
   editUser(null);
 }
 
+// ---- Roles ----
+
+function editRole(role) {
+  state.editingRole = role?.name ?? null;
+  const form = $('role-form');
+  $('role-title').textContent = role ? `Edit ${role.name}` : 'New role';
+  form.elements.name.value = role?.name ?? '';
+  $('role-agents').textContent = role ? `Agents: ${role.agents.join(', ') || 'none yet. Choose the role in the settings of an agent.'}` : '';
+  checkboxes($('role-users'), 'users', state.users.map(u => ({ value: u.id, label: u.name })), role?.users ?? [], '');
+  form.querySelector('.error').hidden = true;
+}
+
+async function loadRoles() {
+  const [roles, users] = await Promise.all([api('/api/roles'), api('/api/users')]);
+  state.users = users;
+  fillList($('roles'), roles, 'No roles yet', role => {
+    const row = element('li', '');
+    const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+    row.append(element('button', `${role.name}: ${count(role.users.length, 'person', 'people')}, ${count(role.agents.length, 'agent', 'agents')}`,
+      { type: 'button', onclick: () => editRole(role) }));
+    const remove = removeButton(`Delete role ${role.name}`, () => {});
+    remove.onclick = guardForm($('role-form'), async () => {
+      if (!confirm(`Delete the role "${role.name}"? People lose access to agents they reached through it.`)) return;
+      await api(`/api/roles?name=${encodeURIComponent(role.name)}`, 'DELETE');
+      await loadRoles();
+      await reloadAgents();
+      editRole(null);
+    });
+    row.append(remove);
+    return row;
+  });
+}
+
+/** Roles are part of the agents too, so an agent opened later must not bring back old ones. */
+async function reloadAgents() {
+  state.agents = await api('/api/agents');
+}
+
 // ---- Model providers ----
 
 function editProvider(provider) {
@@ -802,6 +840,15 @@ $('open-users').onclick = guard(async () => { await loadUsers(); editUser(null);
 $('new-user').onclick = () => editUser(null);
 $('close-users').onclick = () => $('users-dialog').close();
 $('user-form').onsubmit = guardForm($('user-form'), saveUser);
+$('open-roles').onclick = guard(async () => { await loadRoles(); editRole(null); $('roles-dialog').showModal(); });
+$('new-role').onclick = () => editRole(null);
+$('close-roles').onclick = () => $('roles-dialog').close();
+$('role-form').onsubmit = guardForm($('role-form'), async data => {
+  await api('/api/roles', 'PUT', { name: state.editingRole, newName: data.get('name'), users: data.getAll('users') });
+  await loadRoles();
+  await reloadAgents();
+  editRole(null);
+});
 $('open-mcp').onclick = guard(async () => { await loadMcpServers(); editMcp(null); $('mcp-dialog').showModal(); });
 $('new-mcp').onclick = () => editMcp(null);
 $('close-mcp').onclick = () => $('mcp-dialog').close();

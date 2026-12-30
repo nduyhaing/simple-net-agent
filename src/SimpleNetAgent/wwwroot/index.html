@@ -58,6 +58,7 @@
       <button id="open-mcp" type="button">MCP</button>
       <button id="open-skills" type="button">Skills</button>
       <button id="open-users" type="button">Users</button>
+      <button id="open-roles" type="button">Roles</button>
       <button id="open-stats" type="button">Statistics</button>
     </div>
     </div>
@@ -138,6 +139,25 @@
         <button id="new-user" type="button">New user</button>
         <span class="spacer"></span>
         <button id="close-users" type="button">Close</button>
+        <button class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="roles-dialog">
+    <h2>Roles</h2>
+    <p>A role opens agents to a group of people. It exists as long as a person or an agent has it.</p>
+    <ul id="roles"></ul>
+    <form id="role-form">
+      <h2 id="role-title"></h2>
+      <label>Name <input name="name" required maxlength="50" autocomplete="off"></label>
+      <p id="role-agents" class="activity"></p>
+      <fieldset><legend>People with this role</legend><div id="role-users"></div></fieldset>
+      <p class="error" role="alert" hidden></p>
+      <div class="row">
+        <button id="new-role" type="button">New role</button>
+        <span class="spacer"></span>
+        <button id="close-roles" type="button">Close</button>
         <button class="primary">Save</button>
       </div>
     </form>
