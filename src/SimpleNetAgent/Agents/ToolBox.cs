@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Globalization;
 using Microsoft.Extensions.AI;
+using SimpleNetAgent.Data;
 using SimpleNetAgent.Knowledge;
 
 namespace SimpleNetAgent.Agents;
@@ -44,6 +45,31 @@ public sealed class ToolBox
         {
             return ex.Message; // Lets the model correct itself and try again.
         }
+    }
+
+    /// <summary>Tools to open the given skills. The model first sees only their names and descriptions.</summary>
+    public static IEnumerable<AIFunction> OpenSkills(Store store, IReadOnlyList<SkillRecord> skills)
+    {
+        yield return AIFunctionFactory.Create(
+            ([Description("Name of the skill")] string name) =>
+            {
+                if (Find(name) is not { } skill) return Unknown(name);
+                var files = skill.Files.Length == 0 ? ""
+                    : "\n\nThis skill has more files. When the instructions mention one, open it yourself before you answer:\n"
+                        + string.Join('\n', skill.Files.Select(path => $"- read_skill_file(name: \"{skill.Name}\", path: \"{path}\")"));
+                return skill.Body + files;
+            },
+            "load_skill", "Opens a skill and returns its instructions.");
+
+        if (skills.Any(s => s.Files.Length > 0))
+            yield return AIFunctionFactory.Create(
+                async ([Description("Name of the skill")] string name, [Description("Path of the file, as load_skill lists it")] string path, CancellationToken ct) =>
+                    Find(name) is not { } skill ? Unknown(name)
+                    : await store.ReadSkillFileAsync(skill.Id, path, ct) ?? $"There is no file '{path}'. Files: {string.Join(", ", skill.Files)}",
+                "read_skill_file", "Reads a file that belongs to a skill.");
+
+        SkillRecord? Find(string name) => skills.FirstOrDefault(s => s.Name.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase));
+        string Unknown(string name) => $"There is no skill called '{name}'. Skills: {string.Join(", ", skills.Select(s => s.Name))}";
     }
 
     public static AIFunction SearchDocuments(KnowledgeBase knowledge, Guid agentId) => AIFunctionFactory.Create(

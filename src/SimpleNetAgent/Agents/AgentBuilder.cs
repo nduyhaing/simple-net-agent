@@ -61,6 +61,9 @@ public sealed class AgentBuilder(
         if ((await store.ListDocumentsAsync(agent.Id, llm.EmbeddingModel, ct)).Any(d => d.Searchable))
             tools.Add(ToolBox.SearchDocuments(knowledge, agent.Id));
 
+        if (await SkillsOfAsync(agent, ct) is { Count: > 0 } skills)
+            tools.AddRange(ToolBox.OpenSkills(store, skills));
+
         var position = 0;
         foreach (var serverId in agent.McpServers ?? [])
         {
@@ -82,12 +85,18 @@ public sealed class AgentBuilder(
         return tools;
     }
 
+    private async Task<List<SkillRecord>> SkillsOfAsync(AgentRecord agent, CancellationToken ct) =>
+        agent.Skills is { Length: > 0 } chosen ? [.. (await store.ListSkillsAsync(ct)).Where(s => chosen.Contains(s.Id))] : [];
+
     private async Task<ChatClientAgent> CreateAsync(AgentRecord agent, List<AITool> tools, CancellationToken ct)
     {
         var instructions = agent.Instructions;
         if (tools.Any(t => t.Name == ToolBox.SearchToolName))
             instructions += "\n\nYou have documents. Call search_documents before answering a question they might cover, "
                 + "base the answer on what it returns and name the source document. If it returns nothing relevant, say so.";
+        if (await SkillsOfAsync(agent, ct) is { Count: > 0 } skills)
+            instructions += "\n\nYou have skills, which are instructions for certain tasks. When a request fits one, call load_skill "
+                + "with its name first and follow what it says.\n" + string.Join('\n', skills.Select(s => $"- {s.Name}: {s.Description}"));
         var chatClient = await clients.ForAgentAsync(agent, ct);
         return new ChatClientAgent(chatClient, name: agent.Name, instructions: instructions, description: agent.Description, tools: tools);
     }

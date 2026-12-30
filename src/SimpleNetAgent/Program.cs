@@ -36,6 +36,7 @@ app.MapGet("/healthz", () => "ok");
 app.MapAccountApi();
 app.MapProviderApi();
 app.MapMcpApi();
+app.MapSkillApi();
 app.MapAgentApi();
 app.MapChatApi();
 app.Run();

@@ -45,6 +45,7 @@
     <div class="row">
       <button id="open-providers" type="button" data-admin>Models</button>
       <button id="open-mcp" type="button" data-admin>MCP</button>
+      <button id="open-skills" type="button" data-admin>Skills</button>
       <button id="open-users" type="button" data-admin>Users</button>
       <button id="open-password" type="button">Password</button>
       <button id="sign-out" type="button">Sign out</button>
@@ -71,6 +72,7 @@
       <label>Temperature <input name="temperature" type="number" min="0" max="2" step="0.1" placeholder="Model default"></label>
       <fieldset><legend>Tools</legend><div id="tools"></div></fieldset>
       <fieldset><legend>MCP servers</legend><div id="agent-mcp"></div></fieldset>
+      <fieldset><legend>Skills</legend><div id="agent-skills"></div></fieldset>
       <fieldset><legend>Can ask these agents</legend><div id="helpers"></div></fieldset>
       <label>Who can use it
         <select name="access">
@@ -146,6 +148,20 @@
         <span class="spacer"></span>
         <button id="close-mcp" type="button">Close</button>
         <button class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="skills-dialog">
+    <h2>Skills</h2>
+    <p>A skill is a SKILL.md file, or a zip archive with one. Adding a skill with the same name replaces it. Scripts are never run.</p>
+    <ul id="skills"></ul>
+    <form id="skills-form">
+      <label>Add a skill <input id="skill-file" type="file" accept=".md,.zip"></label>
+      <p class="error" role="alert" hidden></p>
+      <div class="row">
+        <span class="spacer"></span>
+        <button id="close-skills" type="button">Close</button>
       </div>
     </form>
   </dialog>

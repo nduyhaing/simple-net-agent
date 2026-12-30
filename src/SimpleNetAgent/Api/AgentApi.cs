@@ -128,9 +128,13 @@ public static class AgentApi
         if (mcpServers.Except((await store.ListMcpServersAsync(ct)).Select(s => s.Id)).Any())
             return Results.Problem("That MCP server no longer exists.", statusCode: 400);
 
+        var skills = (input.Skills ?? []).Distinct().ToArray();
+        if (skills.Except((await store.ListSkillsAsync(ct)).Select(s => s.Id)).Any())
+            return Results.Problem("That skill no longer exists.", statusCode: 400);
+
         var agent = new AgentRecord(id, input.Name.Trim(), input.Description?.Trim() ?? "", input.Instructions?.Trim() ?? "",
             [.. tools.Distinct()], [.. (input.Helpers ?? []).Where(h => h != id).Distinct()], access, AccountApi.CleanRoles(input.Roles),
-            provider?.Id, provider is null ? null : input.Model, input.Temperature, mcpServers);
+            provider?.Id, provider is null ? null : input.Model, input.Temperature, mcpServers, skills);
         await store.SaveAgentAsync(agent, ct);
         return Results.Ok(agent);
     }

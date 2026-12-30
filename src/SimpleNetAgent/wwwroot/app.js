@@ -1,7 +1,18 @@
 const $ = id => document.getElementById(id);
-const state = { user: null, info: null, users: [], editingUserId: null, providers: [], editingProviderId: null, mcpServers: [], editingMcpId: null, agents: [], agentId: null, conversationId: null, editingId: null, reply: null };
+const state = { user: null, info: null, users: [], editingUserId: null, providers: [], editingProviderId: null, mcpServers: [], editingMcpId: null, skills: [], agents: [], agentId: null, conversationId: null, editingId: null, reply: null };
 
 // ---- Helpers ----
+
+/** Sends one file. The custom header also proves that the request comes from this page. */
+async function sendFile(path, file, headers = {}) {
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name), ...headers },
+    body: file,
+  });
+  if (response.status === 401) return signedOut();
+  if (!response.ok) throw new Error(`${file.name}: ${await problem(response)}`);
+}
 
 async function api(path, method = 'GET', body) {
   const response = await fetch(path, {
@@ -222,17 +233,7 @@ async function upload() {
   try {
     for (const file of files) {
       label.textContent = `Indexing ${file.name}…`;
-      const response = await fetch(`/api/agents/${agentId}/documents`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/octet-stream',
-          'X-File-Name': encodeURIComponent(file.name),
-          'X-Folder': encodeURIComponent($('folder').value),
-        },
-        body: file,
-      });
-      if (response.status === 401) return signedOut();
-      if (!response.ok) throw new Error(`${file.name}: ${await problem(response)}`);
+      await sendFile(`/api/agents/${agentId}/documents`, file, { 'X-Folder': encodeURIComponent($('folder').value) });
     }
   } finally {
     $('upload').value = '';
@@ -269,7 +270,7 @@ function checkboxes(container, name, options, selected, emptyText) {
 }
 
 async function editAgent(agent) {
-  await Promise.all([loadProviders(), loadMcpServers()]);
+  await Promise.all([loadProviders(), loadMcpServers(), loadSkills()]);
   state.editingId = agent?.id ?? null;
   const form = $('agent-form');
   $('agent-dialog-title').textContent = agent ? 'Edit agent' : 'New agent';
@@ -280,6 +281,8 @@ async function editAgent(agent) {
     agent?.helpers ?? [], 'Create another agent first.');
   checkboxes($('agent-mcp'), 'mcpServers', state.mcpServers.map(s => ({ value: s.id, label: s.name, title: s.endpoint })),
     agent?.mcpServers ?? [], 'Add a server under MCP first.');
+  checkboxes($('agent-skills'), 'skills', state.skills.map(s => ({ value: s.id, label: s.name, title: s.description })),
+    agent?.skills ?? [], 'Add a skill under Skills first.');
   const models = state.providers.flatMap(p => p.models.map(m => ({ value: JSON.stringify([p.id, m]), label: `${p.name}: ${m}` })));
   form.elements.model.replaceChildren(
     element('option', `Default (${state.info.chatModel})`, { value: '' }),
@@ -302,6 +305,7 @@ async function saveAgent(data) {
     tools: data.getAll('tools'),
     helpers: data.getAll('helpers'),
     mcpServers: data.getAll('mcpServers'),
+    skills: data.getAll('skills'),
     providerId,
     model,
     temperature: data.get('temperature') === '' ? null : Number(data.get('temperature')),
@@ -463,6 +467,21 @@ async function saveMcp(data) {
   editMcp(saved);
 }
 
+// ---- Skills ----
+
+async function loadSkills() {
+  state.skills = await api('/api/skills');
+  fillList($('skills'), state.skills, 'No skills', skill => {
+    const row = element('li', '');
+    row.append(element('span', skill.name, { title: skill.description }), removeButton(`Delete skill ${skill.name}`, async () => {
+      if (!confirm(`Delete the skill "${skill.name}"? Agents lose it.`)) return;
+      await api(`/api/skills/${skill.id}`, 'DELETE');
+      await loadSkills();
+    }));
+    return row;
+  });
+}
+
 function showGate(needsSetup) {
   $('gate').hidden = false;
   $('gate-text').textContent = needsSetup ? 'Create the administrator account. The password needs at least 10 characters.' : 'Sign in to continue.';
@@ -493,6 +512,13 @@ $('test-mcp').onclick = guardForm($('mcp-form'), async () => {
     const tools = await api(`/api/mcp-servers/${state.editingMcpId}/tools`, 'POST');
     $('mcp-tools').textContent = tools.length ? `Tools: ${tools.map(t => t.name).join(', ')}` : 'The server has no tools.';
   } catch (error) { $('mcp-tools').textContent = ''; throw error; }
+});
+$('open-skills').onclick = guard(async () => { await loadSkills(); $('skills-dialog').showModal(); });
+$('close-skills').onclick = () => $('skills-dialog').close();
+$('skill-file').onchange = guardForm($('skills-form'), async () => {
+  const [file] = $('skill-file').files;
+  try { if (file) await sendFile('/api/skills', file); } finally { $('skill-file').value = ''; }
+  await loadSkills();
 });
 $('open-providers').onclick = guard(async () => { await loadProviders(); editProvider(null); $('providers-dialog').showModal(); });
 $('new-provider').onclick = () => editProvider(null);

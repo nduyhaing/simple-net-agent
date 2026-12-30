@@ -5,6 +5,7 @@ a local model (Ollama) or Azure OpenAI.
 
 - Create agents with their own instructions and tools
 - Give an agent tools: weather, web pages, web search and any MCP server
+- Give an agent skills: written instructions it opens when a task needs them
 - Give an agent PDF, Word and text documents to answer from, sorted into folders
 - Let one agent ask others for help
 - Chat with streaming replies and saved history
@@ -58,6 +59,22 @@ Document search always uses the embedding model from `.env`.
 
 Tools can send parts of a chat to other services, and a web page can try to mislead the model. Give an agent
 only the tools it needs, and connect only MCP servers you trust.
+
+### Add skills
+
+A skill is a `SKILL.md` file, or a zip archive with one and other text files. It starts with a header:
+
+```markdown
+---
+name: refunds
+description: Use when a customer asks for their money back.
+---
+
+1. Ask for the order number.
+```
+
+An administrator adds it under **Skills** and picks it for an agent. The agent reads the instructions when a
+request fits the description. Scripts in a skill can be read but are never run.
 
 ## Develop
 
