@@ -1,6 +1,8 @@
 // Shows the Markdown that models commonly write. It builds elements and never parses HTML, so a reply cannot
 // bring in scripts. Pictures become plain links: loading one could send parts of a chat to another website.
 
+import { colorize } from './code.js';
+
 const make = (tag, ...children) => {
   const node = document.createElement(tag);
   node.append(...children);
@@ -59,11 +61,12 @@ export function render(text) {
     const line = lines[at];
     if (!line.trim()) { at++; continue; }
 
-    if (/^\s*```/.test(line)) {
+    const fence = /^\s*```\s*([^\s{]*)/.exec(line);
+    if (fence) {
       const code = [];
       for (at++; at < lines.length && !/^\s*```\s*$/.test(lines[at]); at++) code.push(lines[at]);
       at++;
-      const block = make('div', copyButton(() => code.join('\n')), make('pre', make('code', code.join('\n'))));
+      const block = make('div', copyButton(() => code.join('\n')), make('pre', make('code', ...colorize(code.join('\n'), fence[1]))));
       block.className = 'code';
       blocks.push(block);
       continue;
