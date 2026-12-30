@@ -21,6 +21,16 @@ public class AccessTests
         Assert.Equal(expected, user.CanUse(agent));
     }
 
+    [Fact]
+    public void Drafts_are_for_administrators()
+    {
+        var draft = new AgentRecord(Guid.NewGuid(), "a", "", "", [], [], AgentAccess.Public, [], Published: false);
+
+        Assert.False(CurrentUser.Guest.CanUse(draft));
+        Assert.False(new CurrentUser(Guid.NewGuid(), "u", false, []).CanUse(draft));
+        Assert.True(new CurrentUser(Guid.NewGuid(), "a", true, []).CanUse(draft));
+    }
+
     [Theory]
     [InlineData("public", true)]
     [InlineData("members", false)]

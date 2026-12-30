@@ -440,7 +440,7 @@ async function selectAgent(id) {
 
 async function loadAgents(preferredId) {
   state.agents = await api(state.guest ? '/api/guest/agents' : '/api/agents');
-  $('agent').replaceChildren(...state.agents.map(a => element('option', a.name, { value: a.id })));
+  $('agent').replaceChildren(...state.agents.map(a => element('option', a.published === false ? `${a.name} (draft)` : a.name, { value: a.id })));
   const next = state.agents.find(a => a.id === preferredId) ?? state.agents[0];
   $('send').disabled = !next;
   if (next) await selectAgent(next.id);
@@ -475,6 +475,7 @@ async function editAgent(agent) {
     ...models.map(m => element('option', m.label, { value: m.value })));
   form.elements.model.value = agent?.providerId ? JSON.stringify([agent.providerId, agent.model]) : '';
   form.elements.temperature.value = agent?.temperature ?? '';
+  form.elements.published.checked = agent?.published ?? true;
   form.elements.maxTokens.value = agent?.maxTokens ?? '';
   form.elements.thinking.checked = agent?.thinking ?? false;
   form.elements.access.value = agent?.access ?? 'members';
@@ -497,6 +498,7 @@ async function saveAgent(data) {
     providerId,
     model,
     temperature: data.get('temperature') === '' ? null : Number(data.get('temperature')),
+    published: data.has('published'),
     maxTokens: data.get('maxTokens') === '' ? null : Number(data.get('maxTokens')),
     thinking: data.has('thinking'),
     access: data.get('access'),

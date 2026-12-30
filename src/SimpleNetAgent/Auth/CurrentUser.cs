@@ -15,7 +15,7 @@ public sealed record CurrentUser(Guid Id, string Name, bool IsAdmin, string[] Ro
 
     public bool IsGuest => Id == Guid.Empty;
 
-    public bool CanUse(AgentRecord agent) => IsAdmin || agent.Access switch
+    public bool CanUse(AgentRecord agent) => IsAdmin || agent.Published && agent.Access switch
     {
         AgentAccess.Public => true,
         AgentAccess.Members => !IsGuest,
