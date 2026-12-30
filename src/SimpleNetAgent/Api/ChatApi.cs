@@ -63,8 +63,8 @@ public static class ChatApi
             }
             if (input.ConversationId is null)
                 await store.CreateConversationAsync(conversationId, record.Id, user.Id, TitleFrom(question), ct);
-            await store.AddTurnAsync(conversationId, question, answer.ToString(), ct);
-            await SendAsync("done", new { conversationId });
+            var messageId = await store.AddTurnAsync(conversationId, question, answer.ToString(), ct);
+            await SendAsync("done", new { conversationId, messageId });
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

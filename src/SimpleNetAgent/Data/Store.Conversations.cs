@@ -1,0 +1,141 @@
+using Npgsql;
+
+namespace SimpleNetAgent.Data;
+
+/// <param name="Rating">1 for good, -1 for bad, 0 when not rated.</param>
+public sealed record MessageRecord(long Id, string Role, string Content, DateTime CreatedAt, int Rating, string Comment);
+
+public sealed record SearchHit(Guid ConversationId, Guid AgentId, string Title, string Excerpt, DateTime UpdatedAt);
+
+public sealed record ShareRecord(Guid Id, DateTime CreatedAt, DateTime ExpiresAt);
+
+public sealed record SharedMessage(string Role, string Content);
+
+public sealed record FeedbackRecord(string Agent, int Rating, string Comment, DateTime RatedAt);
+
+public sealed partial class Store
+{
+    private const string ConversationSchema = """
+        ALTER TABLE messages ADD COLUMN IF NOT EXISTS rating smallint NOT NULL DEFAULT 0;
+        ALTER TABLE messages ADD COLUMN IF NOT EXISTS comment text NOT NULL DEFAULT '';
+        ALTER TABLE messages ADD COLUMN IF NOT EXISTS rated_at timestamptz;
+        CREATE TABLE IF NOT EXISTS shares (
+            id uuid PRIMARY KEY,
+            token_hash bytea NOT NULL UNIQUE,
+            conversation_id uuid NOT NULL REFERENCES conversations ON DELETE CASCADE,
+            last_message_id bigint NOT NULL,
+            expires_at timestamptz NOT NULL,
+            created_at timestamptz NOT NULL DEFAULT now());
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS preferences text NOT NULL DEFAULT '';
+        """;
+
+    public Task<List<ConversationRecord>> ListConversationsAsync(Guid agentId, Guid ownerId, CancellationToken ct) =>
+        QueryAsync("SELECT id, agent_id, owner_id, title, updated_at FROM conversations WHERE agent_id = $1 AND owner_id = $2 ORDER BY updated_at DESC LIMIT 100",
+            ReadConversation, ct, agentId, ownerId);
+
+    public async Task<ConversationRecord?> FindConversationAsync(Guid id, CancellationToken ct) =>
+        (await QueryAsync("SELECT id, agent_id, owner_id, title, updated_at FROM conversations WHERE id = $1", ReadConversation, ct, id)).FirstOrDefault();
+
+    public Task CreateConversationAsync(Guid id, Guid agentId, Guid ownerId, string title, CancellationToken ct) =>
+        ExecuteAsync("INSERT INTO conversations (id, agent_id, owner_id, title) VALUES ($1, $2, $3, $4)", ct, id, agentId, ownerId, title);
+
+    public Task RenameConversationAsync(Guid id, string title, CancellationToken ct) =>
+        ExecuteAsync("UPDATE conversations SET title = $2 WHERE id = $1", ct, id, title);
+
+    public async Task<bool> DeleteConversationAsync(Guid id, CancellationToken ct) =>
+        await ExecuteAsync("DELETE FROM conversations WHERE id = $1", ct, id) > 0;
+
+    /// <summary>The newest messages, oldest first.</summary>
+    public async Task<List<MessageRecord>> ListMessagesAsync(Guid conversationId, int limit, CancellationToken ct)
+    {
+        var rows = await QueryAsync(
+            "SELECT id, role, content, created_at, rating, comment FROM messages WHERE conversation_id = $1 ORDER BY id DESC LIMIT $2",
+            r => new MessageRecord(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetDateTime(3), r.GetInt16(4), r.GetString(5)), ct, conversationId, limit);
+        rows.Reverse();
+        return rows;
+    }
+
+    /// <summary>
+    /// Saves a question together with its answer, so a failed reply never leaves half a turn behind.
+    /// Returns the id of the answer, or null when the conversation was deleted meanwhile.
+    /// </summary>
+    public async Task<long?> AddTurnAsync(Guid conversationId, string question, string answer, CancellationToken ct)
+    {
+        var ids = await QueryAsync("""
+            WITH touched AS (UPDATE conversations SET updated_at = now() WHERE id = $1 RETURNING id)
+            INSERT INTO messages (conversation_id, role, content)
+            SELECT touched.id, turn.role, turn.content
+            FROM touched, (VALUES (1, 'user', $2), (2, 'assistant', $3)) AS turn (n, role, content)
+            ORDER BY turn.n
+            RETURNING id
+            """, r => r.GetInt64(0), ct, conversationId, question, answer);
+        return ids.Count == 0 ? null : ids.Max();
+    }
+
+    /// <summary>Finds the user's own chats by title or by anything said in them.</summary>
+    public Task<List<SearchHit>> SearchConversationsAsync(Guid ownerId, string text, CancellationToken ct)
+    {
+        var pattern = "%" + text.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%";
+        return QueryAsync("""
+            SELECT c.id, c.agent_id, c.title,
+                   coalesce(substring(m.content FROM greatest(1, strpos(lower(m.content), lower($3)) - 40) FOR 140), ''), c.updated_at
+            FROM conversations c
+            LEFT JOIN LATERAL (
+                SELECT content FROM messages WHERE conversation_id = c.id AND content ILIKE $2 ORDER BY id DESC LIMIT 1) m ON true
+            WHERE c.owner_id = $1 AND (c.title ILIKE $2 OR m.content IS NOT NULL)
+            ORDER BY c.updated_at DESC LIMIT 30
+            """, r => new SearchHit(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3), r.GetDateTime(4)), ct, ownerId, pattern, text);
+    }
+
+    // ---- Ratings ----
+
+    public async Task<bool> RateMessageAsync(long id, Guid ownerId, int rating, string comment, CancellationToken ct) => await ExecuteAsync("""
+        UPDATE messages m SET rating = $3, comment = $4, rated_at = now() FROM conversations c
+        WHERE m.id = $1 AND m.role = 'assistant' AND c.id = m.conversation_id AND c.owner_id = $2
+        """, ct, id, ownerId, (short)rating, comment) > 0;
+
+    /// <summary>What administrators see: the verdict and comment, but not the chat, which stays private to its owner.</summary>
+    public Task<List<FeedbackRecord>> ListFeedbackAsync(CancellationToken ct) => QueryAsync("""
+        SELECT a.name, m.rating, m.comment, m.rated_at
+        FROM messages m JOIN conversations c ON c.id = m.conversation_id JOIN agents a ON a.id = c.agent_id
+        WHERE m.rating <> 0 ORDER BY m.rated_at DESC LIMIT 100
+        """, r => new FeedbackRecord(r.GetString(0), r.GetInt16(1), r.GetString(2), r.GetDateTime(3)), ct);
+
+    // ---- Share links ----
+
+    /// <summary>Shares the chat as it is now; what is said later stays private. Returns false for an empty chat.</summary>
+    public async Task<bool> CreateShareAsync(Guid id, byte[] tokenHash, Guid conversationId, int days, CancellationToken ct) => await ExecuteAsync("""
+        INSERT INTO shares (id, token_hash, conversation_id, last_message_id, expires_at)
+        SELECT $1, $2, $3, max(id), now() + make_interval(days => $4) FROM messages WHERE conversation_id = $3 HAVING max(id) IS NOT NULL
+        """, ct, id, tokenHash, conversationId, days) > 0;
+
+    public Task<List<ShareRecord>> ListSharesAsync(Guid conversationId, CancellationToken ct) =>
+        QueryAsync("SELECT id, created_at, expires_at FROM shares WHERE conversation_id = $1 AND expires_at > now() ORDER BY created_at",
+            r => new ShareRecord(r.GetGuid(0), r.GetDateTime(1), r.GetDateTime(2)), ct, conversationId);
+
+    public async Task<bool> DeleteShareAsync(Guid id, Guid ownerId, CancellationToken ct) => await ExecuteAsync("""
+        DELETE FROM shares s USING conversations c WHERE s.id = $1 AND c.id = s.conversation_id AND c.owner_id = $2
+        """, ct, id, ownerId) > 0;
+
+    public async Task<(string Title, List<SharedMessage> Messages)?> OpenShareAsync(byte[] tokenHash, CancellationToken ct)
+    {
+        var found = await QueryAsync("""
+            SELECT c.id, c.title, s.last_message_id FROM shares s JOIN conversations c ON c.id = s.conversation_id
+            WHERE s.token_hash = $1 AND s.expires_at > now()
+            """, r => (Id: r.GetGuid(0), Title: r.GetString(1), Last: r.GetInt64(2)), ct, tokenHash);
+        if (found is not [var share]) return null;
+        return (share.Title, await QueryAsync("SELECT role, content FROM messages WHERE conversation_id = $1 AND id <= $2 ORDER BY id",
+            r => new SharedMessage(r.GetString(0), r.GetString(1)), ct, share.Id, share.Last));
+    }
+
+    // ---- Preferences ----
+
+    public async Task<string> GetPreferencesAsync(Guid userId, CancellationToken ct) =>
+        (await QueryAsync("SELECT preferences FROM users WHERE id = $1", r => r.GetString(0), ct, userId)).FirstOrDefault() ?? "";
+
+    public Task SavePreferencesAsync(Guid userId, string preferences, CancellationToken ct) =>
+        ExecuteAsync("UPDATE users SET preferences = $2 WHERE id = $1", ct, userId, preferences);
+
+    private static ConversationRecord ReadConversation(NpgsqlDataReader r) =>
+        new(r.GetGuid(0), r.GetGuid(1), r.IsDBNull(2) ? null : r.GetGuid(2), r.GetString(3), r.GetDateTime(4));
+}

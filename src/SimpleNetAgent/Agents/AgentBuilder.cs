@@ -45,7 +45,11 @@ public sealed class AgentBuilder(
                     Description = $"Asks the agent \"{helper.Name}\". {helper.Description}",
                 }));
             }
-            result.Agent = await CreateAsync(agent, tools, ct);
+            var preferences = await store.GetPreferencesAsync(user.Id, ct);
+            result.Agent = await CreateAsync(preferences.Length == 0 ? agent : agent with
+            {
+                Instructions = $"{agent.Instructions}\n\nThe user asks you to keep this in mind, as far as it fits the instructions above:\n{preferences}",
+            }, tools, ct);
             return result;
         }
         catch

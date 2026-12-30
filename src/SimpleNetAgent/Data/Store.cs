@@ -53,6 +53,7 @@ public sealed partial class Store(NpgsqlDataSource db)
         await ExecuteAsync(ProviderSchema, ct);
         await ExecuteAsync(McpSchema, ct);
         await ExecuteAsync(SkillSchema, ct);
+        await ExecuteAsync(ConversationSchema, ct);
         await ExecuteAsync("""
             INSERT INTO agents (id, name, description, instructions, tools, helpers)
             SELECT $1, 'Assistant', 'General purpose assistant',
@@ -82,40 +83,6 @@ public sealed partial class Store(NpgsqlDataSource db)
 
     public async Task<bool> DeleteAgentAsync(Guid id, CancellationToken ct) =>
         await ExecuteAsync("DELETE FROM agents WHERE id = $1", ct, id) > 0;
-
-    // ---- Conversations ----
-
-    public Task<List<ConversationRecord>> ListConversationsAsync(Guid agentId, Guid ownerId, CancellationToken ct) =>
-        QueryAsync("SELECT id, agent_id, owner_id, title, updated_at FROM conversations WHERE agent_id = $1 AND owner_id = $2 ORDER BY updated_at DESC LIMIT 100",
-            ReadConversation, ct, agentId, ownerId);
-
-    public async Task<ConversationRecord?> FindConversationAsync(Guid id, CancellationToken ct) =>
-        (await QueryAsync("SELECT id, agent_id, owner_id, title, updated_at FROM conversations WHERE id = $1", ReadConversation, ct, id)).FirstOrDefault();
-
-    public Task CreateConversationAsync(Guid id, Guid agentId, Guid ownerId, string title, CancellationToken ct) =>
-        ExecuteAsync("INSERT INTO conversations (id, agent_id, owner_id, title) VALUES ($1, $2, $3, $4)", ct, id, agentId, ownerId, title);
-
-    public async Task<bool> DeleteConversationAsync(Guid id, CancellationToken ct) =>
-        await ExecuteAsync("DELETE FROM conversations WHERE id = $1", ct, id) > 0;
-
-    /// <summary>The newest messages, oldest first.</summary>
-    public async Task<List<MessageRecord>> ListMessagesAsync(Guid conversationId, int limit, CancellationToken ct)
-    {
-        var rows = await QueryAsync(
-            "SELECT role, content, created_at FROM messages WHERE conversation_id = $1 ORDER BY id DESC LIMIT $2",
-            r => new MessageRecord(r.GetString(0), r.GetString(1), r.GetDateTime(2)), ct, conversationId, limit);
-        rows.Reverse();
-        return rows;
-    }
-
-    /// <summary>Saves a question together with its answer, so a failed reply never leaves half a turn behind.</summary>
-    public Task AddTurnAsync(Guid conversationId, string question, string answer, CancellationToken ct) => ExecuteAsync("""
-        WITH touched AS (UPDATE conversations SET updated_at = now() WHERE id = $1 RETURNING id)
-        INSERT INTO messages (conversation_id, role, content)
-        SELECT touched.id, turn.role, turn.content
-        FROM touched, (VALUES (1, 'user', $2), (2, 'assistant', $3)) AS turn (n, role, content)
-        ORDER BY turn.n
-        """, ct, conversationId, question, answer);
 
     // ---- Documents ----
 
@@ -190,9 +157,6 @@ public sealed partial class Store(NpgsqlDataSource db)
     private static AgentRecord ReadAgent(NpgsqlDataReader r) =>
         new(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetFieldValue<string[]>(4), r.GetFieldValue<Guid[]>(5), r.GetString(6), r.GetFieldValue<string[]>(7),
             r.IsDBNull(8) ? null : r.GetGuid(8), r.IsDBNull(9) ? null : r.GetString(9), r.IsDBNull(10) ? null : r.GetFloat(10), r.GetFieldValue<Guid[]>(11), r.GetFieldValue<Guid[]>(12));
-
-    private static ConversationRecord ReadConversation(NpgsqlDataReader r) =>
-        new(r.GetGuid(0), r.GetGuid(1), r.IsDBNull(2) ? null : r.GetGuid(2), r.GetString(3), r.GetDateTime(4));
 
     private static NpgsqlCommand Command(string sql, object?[] args)
     {

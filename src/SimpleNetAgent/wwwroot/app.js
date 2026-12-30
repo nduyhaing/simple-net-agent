@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-const state = { user: null, info: null, users: [], editingUserId: null, providers: [], editingProviderId: null, mcpServers: [], editingMcpId: null, skills: [], agents: [], agentId: null, conversationId: null, editingId: null, reply: null };
+const state = { user: null, info: null, users: [], editingUserId: null, providers: [], editingProviderId: null, mcpServers: [], editingMcpId: null, skills: [], chats: [], agents: [], agentId: null, conversationId: null, editingId: null, reply: null };
 
 // ---- Helpers ----
 
@@ -76,6 +76,28 @@ function showWelcome() {
   $('messages').replaceChildren(element('p', `Start a chat with ${agent?.name ?? 'an agent'}.`, { className: 'welcome' }));
 }
 
+/** Good or bad, below an answer. Clicking the same verdict again takes it back. */
+function addRating(message) {
+  const row = element('div', '', { className: 'rating' });
+  let current = message.rating;
+  const buttons = [[1, 'Good'], [-1, 'Bad']].map(([value, label]) => {
+    const button = element('button', label, { type: 'button', title: `${label} answer` });
+    button.onclick = guard(async () => {
+      const rating = current === value ? 0 : value;
+      const comment = rating === -1 ? prompt('What was wrong? Administrators can read this, but not your chat.', '') : '';
+      if (comment === null) return;
+      await api(`/api/messages/${message.id}/rating`, 'PUT', { rating, comment });
+      current = rating;
+      show();
+    });
+    return [value, button];
+  });
+  const show = () => buttons.forEach(([value, button]) => button.setAttribute('aria-pressed', current === value));
+  show();
+  row.append(...buttons.map(([, button]) => button));
+  $('messages').append(row);
+}
+
 async function openChat(id) {
   state.reply?.abort();
   state.conversationId = id;
@@ -83,7 +105,10 @@ async function openChat(id) {
   if (state.conversationId !== id) return; // Another chat was opened meanwhile.
   if (messages.length) {
     $('messages').replaceChildren();
-    messages.forEach(m => addMessage(m.role, m.content));
+    messages.forEach(m => {
+      addMessage(m.role, m.content);
+      if (m.role === 'assistant') addRating(m);
+    });
   } else showWelcome();
   markCurrentChat();
 }
@@ -143,6 +168,7 @@ async function send() {
       } else if (type === 'done') {
         finished = true;
         state.conversationId = data.conversationId;
+        if (data.messageId) addRating({ id: data.messageId, rating: 0 });
       }
     }
     if (!finished && !reply.signal.aborted) throw new Error('The connection closed before the reply was complete.');
@@ -175,10 +201,14 @@ function removeButton(label, action) {
 function markCurrentChat() {
   for (const button of $('chats').querySelectorAll('[data-id]'))
     button.setAttribute('aria-current', button.dataset.id === state.conversationId);
+  const chat = state.chats.find(c => c.id === state.conversationId);
+  $('chat-bar').hidden = !chat;
+  $('chat-title').textContent = chat?.title ?? '';
 }
 
 async function loadChats() {
-  const chats = await api(`/api/agents/${state.agentId}/conversations`);
+  $('search').value = '';
+  const chats = state.chats = await api(`/api/agents/${state.agentId}/conversations`);
   fillList($('chats'), chats, 'No chats yet', chat => {
     const row = element('li', '');
     const open = element('button', chat.title, { type: 'button', title: chat.title, onclick: guard(() => openChat(chat.id)) });
@@ -192,6 +222,35 @@ async function loadChats() {
     return row;
   });
   markCurrentChat();
+}
+
+async function searchChats() {
+  const text = $('search').value.trim();
+  if (text.length < 2) return loadChats();
+  const hits = await api('/api/conversations/search', 'POST', { text });
+  if ($('search').value.trim() !== text) return; // The words changed meanwhile.
+  fillList($('chats'), hits, 'Nothing found', hit => {
+    const row = element('li', '');
+    row.append(element('button', hit.title, { type: 'button', title: hit.excerpt || hit.title, onclick: guard(async () => {
+      if (hit.agentId !== state.agentId) await selectAgent(hit.agentId);
+      else await loadChats();
+      await openChat(hit.conversationId);
+    }) }));
+    return row;
+  });
+}
+
+async function loadShares() {
+  const shares = await api(`/api/conversations/${state.conversationId}/shares`);
+  fillList($('shares'), shares, 'No links yet', share => {
+    const row = element('li', '');
+    row.append(element('span', `Works until ${new Date(share.expiresAt).toLocaleString()}`), removeButton('Withdraw this link', async () => {
+      await api(`/api/shares/${share.id}`, 'DELETE');
+      $('share-link-row').hidden = true;
+      await loadShares();
+    }));
+    return row;
+  });
 }
 
 async function loadDocuments() {
@@ -528,6 +587,41 @@ $('provider-form').elements.kind.onchange = changeKind;
 $('list-models').onclick = guardForm($('provider-form'), async () => {
   const models = await api(`/api/providers/${state.editingProviderId}/models`, 'POST');
   $('provider-form').elements.models.value = models.join('\n');
+});
+$('search').oninput = guard(async () => {
+  clearTimeout(state.searchTimer);
+  await new Promise(resolve => { state.searchTimer = setTimeout(resolve, 250); });
+  await searchChats();
+});
+$('rename-chat').onclick = guard(async () => {
+  const title = prompt('Title of this chat', $('chat-title').textContent);
+  if (title === null) return;
+  await api(`/api/conversations/${state.conversationId}`, 'PUT', { title });
+  await loadChats();
+});
+$('share-chat').onclick = guard(async () => {
+  $('share-link-row').hidden = true;
+  $('share-form').querySelector('.error').hidden = true;
+  await loadShares();
+  $('share-dialog').showModal();
+});
+$('close-share').onclick = () => $('share-dialog').close();
+$('share-form').onsubmit = guardForm($('share-form'), async data => {
+  const { token } = await api(`/api/conversations/${state.conversationId}/shares`, 'POST', { days: Number(data.get('days')) });
+  $('share-link').value = `${location.origin}/shared.html#${token}`;
+  $('share-link-row').hidden = false;
+  $('share-link').select();
+  await loadShares();
+});
+$('open-preferences').onclick = guard(async () => {
+  $('preferences-form').elements.text.value = (await api('/api/preferences')).text;
+  $('preferences-form').querySelector('.error').hidden = true;
+  $('preferences-dialog').showModal();
+});
+$('close-preferences').onclick = () => $('preferences-dialog').close();
+$('preferences-form').onsubmit = guardForm($('preferences-form'), async data => {
+  await api('/api/preferences', 'PUT', { text: data.get('text') });
+  $('preferences-dialog').close();
 });
 $('open-password').onclick = () => { $('password-form').reset(); $('password-form').querySelector('.error').hidden = true; $('password-dialog').showModal(); };
 $('close-password').onclick = () => $('password-dialog').close();

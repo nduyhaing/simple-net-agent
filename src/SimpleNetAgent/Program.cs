@@ -39,4 +39,5 @@ app.MapMcpApi();
 app.MapSkillApi();
 app.MapAgentApi();
 app.MapChatApi();
+app.MapConversationApi();
 app.Run();

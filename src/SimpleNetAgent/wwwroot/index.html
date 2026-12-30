@@ -30,6 +30,7 @@
 
     <button id="new-chat" type="button" class="primary">New chat</button>
     <h2>Chats</h2>
+    <input id="search" type="search" maxlength="200" placeholder="Search all chats" aria-label="Search all chats">
     <ul id="chats"></ul>
 
     <div data-admin>
@@ -47,6 +48,7 @@
       <button id="open-mcp" type="button" data-admin>MCP</button>
       <button id="open-skills" type="button" data-admin>Skills</button>
       <button id="open-users" type="button" data-admin>Users</button>
+      <button id="open-preferences" type="button">Preferences</button>
       <button id="open-password" type="button">Password</button>
       <button id="sign-out" type="button">Sign out</button>
     </div>
@@ -54,6 +56,11 @@
   </aside>
 
   <main hidden>
+    <div id="chat-bar" hidden>
+      <strong id="chat-title"></strong>
+      <button id="rename-chat" type="button">Rename</button>
+      <button id="share-chat" type="button">Share</button>
+    </div>
     <div id="messages" aria-live="polite"></div>
     <p id="notice" role="alert" hidden></p>
     <form id="composer">
@@ -162,6 +169,43 @@
       <div class="row">
         <span class="spacer"></span>
         <button id="close-skills" type="button">Close</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="share-dialog">
+    <form id="share-form">
+      <h2>Share this chat</h2>
+      <p>Anyone with the link can read the chat as it is now, without an account. Later messages stay private.</p>
+      <ul id="shares"></ul>
+      <label>The link works for
+        <select name="days">
+          <option value="1">1 day</option>
+          <option value="7" selected>7 days</option>
+          <option value="30">30 days</option>
+        </select>
+      </label>
+      <label id="share-link-row" hidden>New link, shown only now <input id="share-link" readonly></label>
+      <p class="error" role="alert" hidden></p>
+      <div class="row">
+        <span class="spacer"></span>
+        <button id="close-share" type="button">Close</button>
+        <button class="primary">Create link</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="preferences-dialog">
+    <form id="preferences-form">
+      <h2>Preferences</h2>
+      <label>What should every agent know about you, or do in its answers?
+        <textarea name="text" rows="6" maxlength="2000" placeholder="For example: I work in finance. Answer in Vietnamese."></textarea>
+      </label>
+      <p class="error" role="alert" hidden></p>
+      <div class="row">
+        <span class="spacer"></span>
+        <button id="close-preferences" type="button">Cancel</button>
+        <button class="primary">Save</button>
       </div>
     </form>
   </dialog>

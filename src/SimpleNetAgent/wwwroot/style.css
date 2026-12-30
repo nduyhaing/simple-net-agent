@@ -63,6 +63,7 @@ select, dialog input:not([type=checkbox]), dialog textarea { width: 100%; }
 .button { display: inline-block; color: var(--text) !important; }
 #upload { position: absolute; width: 1px; height: 1px; padding: 0; opacity: 0; }
 
+#search { width: 100%; margin-bottom: 6px; }
 #folder { width: 100%; margin-bottom: 8px; }
 li.folder { margin-top: 6px; font-weight: 600; }
 
@@ -83,9 +84,16 @@ li.empty { color: var(--muted); font-size: 13px; }
 li .stale { color: var(--danger); }
 
 main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+#chat-bar { display: flex; gap: 8px; align-items: center; padding: 10px max(24px, calc(50% - 380px)); border-bottom: 1px solid var(--line); }
+#chat-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shared { display: block; height: auto; }
+.shared h1 { margin: 0; padding: 24px max(24px, calc(50% - 380px)) 0; }
 #messages { flex: 1; overflow-y: auto; padding: 24px max(24px, calc(50% - 380px)); }
 .message { margin-bottom: 18px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .message.user { margin-left: 15%; padding: 10px 14px; background: var(--panel); border-radius: 10px; }
+.rating { display: flex; gap: 4px; margin: -12px 0 18px; }
+.rating button { padding: 2px 8px; border-color: transparent; background: none; font-size: 13px; color: var(--muted); }
+.rating button[aria-pressed=true] { border-color: var(--accent); color: var(--text); }
 .activity { font-size: 13px; color: var(--muted); }
 .welcome { color: var(--muted); }
 

@@ -11,8 +11,6 @@ public sealed record AgentInput(
 
 public sealed record ConversationRecord(Guid Id, Guid AgentId, Guid? OwnerId, string Title, DateTime UpdatedAt);
 
-public sealed record MessageRecord(string Role, string Content, DateTime CreatedAt);
-
 /// <param name="Searchable">False when the text was embedded by a model other than the active one.</param>
 public sealed record DocumentRecord(Guid Id, string Folder, string Name, int Chunks, bool Searchable, DateTime CreatedAt);
 

@@ -83,16 +83,6 @@ public static class AgentApi
 
         agents.MapDelete("/{id:guid}/documents/{documentId:guid}", async (Guid id, Guid documentId, Store store, CancellationToken ct) =>
             await store.DeleteDocumentAsync(id, documentId, ct) ? Results.NoContent() : Results.NotFound());
-
-        var conversations = app.MapGroup("/api/conversations").RequireAuthorization();
-
-        conversations.MapGet("/{id:guid}/messages", async (Guid id, CurrentUser user, Store store, CancellationToken ct) =>
-            await store.FindConversationAsync(id, ct) is { } c && c.OwnerId == user.Id
-                ? Results.Ok(await store.ListMessagesAsync(id, 500, ct))
-                : Results.NotFound());
-
-        conversations.MapDelete("/{id:guid}", async (Guid id, CurrentUser user, Store store, CancellationToken ct) =>
-            await store.FindConversationAsync(id, ct) is { } c && c.OwnerId == user.Id && await store.DeleteConversationAsync(id, ct) ? Results.NoContent() : Results.NotFound());
     }
 
     /// <summary>Tidies "a / b/" to "a/b". Returns null when it is too long.</summary>
