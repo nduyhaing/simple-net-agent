@@ -44,6 +44,9 @@ public sealed partial class Store(NpgsqlDataSource db)
         ALTER TABLE documents ADD COLUMN IF NOT EXISTS folder text NOT NULL DEFAULT '';
         -- "simple" splits words without grammar rules, so it works the same for every language.
         ALTER TABLE chunks ADD COLUMN IF NOT EXISTS words tsvector GENERATED ALWAYS AS (to_tsvector('simple', content)) STORED;
+        CREATE TABLE IF NOT EXISTS document_files (
+            document_id uuid PRIMARY KEY REFERENCES documents ON DELETE CASCADE,
+            content bytea NOT NULL);
         """;
 
     public async Task InitializeAsync(CancellationToken ct = default)
@@ -89,19 +92,29 @@ public sealed partial class Store(NpgsqlDataSource db)
 
     public Task<List<DocumentRecord>> ListDocumentsAsync(Guid agentId, string embeddingModel, CancellationToken ct) =>
         QueryAsync("""
-            SELECT d.id, d.folder, d.name, (SELECT count(*)::int FROM chunks c WHERE c.document_id = d.id), d.embedding_model = $2, d.created_at
+            SELECT d.id, d.folder, d.name, (SELECT count(*)::int FROM chunks c WHERE c.document_id = d.id), d.embedding_model = $2, d.created_at,
+                   EXISTS (SELECT 1 FROM document_files f WHERE f.document_id = d.id)
             FROM documents d WHERE d.agent_id = $1 ORDER BY lower(d.folder), d.created_at DESC
             """,
-            r => new DocumentRecord(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetInt32(3), r.GetBoolean(4), r.GetDateTime(5)),
+            r => new DocumentRecord(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetInt32(3), r.GetBoolean(4), r.GetDateTime(5), r.GetBoolean(6)),
             ct, agentId, embeddingModel);
 
-    public async Task AddDocumentAsync(Guid id, Guid agentId, string folder, string name, string embeddingModel,
+    public async Task<(string Name, byte[] Content)?> ReadDocumentFileAsync(Guid agentId, Guid id, CancellationToken ct) =>
+        await QueryAsync("SELECT d.name, f.content FROM documents d JOIN document_files f ON f.document_id = d.id WHERE d.id = $1 AND d.agent_id = $2",
+            r => (r.GetString(0), r.GetFieldValue<byte[]>(1)), ct, id, agentId) is [var file] ? file : null;
+
+    public async Task AddDocumentAsync(Guid id, Guid agentId, string folder, string name, byte[] file, string embeddingModel,
         IReadOnlyList<(string Text, ReadOnlyMemory<float> Vector)> chunks, CancellationToken ct)
     {
         await using var connection = await db.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
         await using (var insert = Command("INSERT INTO documents (id, agent_id, folder, name, embedding_model) VALUES ($1, $2, $3, $4, $5)",
             [id, agentId, folder, name, embeddingModel]))
+        {
+            insert.Connection = connection;
+            await insert.ExecuteNonQueryAsync(ct);
+        }
+        await using (var insert = Command("INSERT INTO document_files (document_id, content) VALUES ($1, $2)", [id, file]))
         {
             insert.Connection = connection;
             await insert.ExecuteNonQueryAsync(ct);

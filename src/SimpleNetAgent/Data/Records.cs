@@ -12,6 +12,7 @@ public sealed record AgentInput(
 public sealed record ConversationRecord(Guid Id, Guid AgentId, Guid? OwnerId, string Title, DateTime UpdatedAt);
 
 /// <param name="Searchable">False when the text was embedded by a model other than the active one.</param>
-public sealed record DocumentRecord(Guid Id, string Folder, string Name, int Chunks, bool Searchable, DateTime CreatedAt);
+/// <param name="HasFile">False for documents from before the app kept the original files.</param>
+public sealed record DocumentRecord(Guid Id, string Folder, string Name, int Chunks, bool Searchable, DateTime CreatedAt, bool HasFile);
 
 public sealed record Passage(string Document, string Text, double Score);

@@ -8,7 +8,7 @@ public sealed class KnowledgeBase(Store store, IEmbeddingGenerator<string, Embed
 {
     private const int BatchSize = 16;
 
-    public async Task<Guid> AddAsync(Guid agentId, string folder, string name, string text, CancellationToken ct)
+    public async Task<Guid> AddAsync(Guid agentId, string folder, string name, byte[] file, string text, CancellationToken ct)
     {
         var embedded = new List<(string, ReadOnlyMemory<float>)>();
         foreach (var batch in TextChunker.Split(text).Chunk(BatchSize))
@@ -18,7 +18,7 @@ public sealed class KnowledgeBase(Store store, IEmbeddingGenerator<string, Embed
         }
 
         var id = Guid.NewGuid();
-        await store.AddDocumentAsync(id, agentId, folder, name, llm.EmbeddingModel, embedded, ct);
+        await store.AddDocumentAsync(id, agentId, folder, name, file, llm.EmbeddingModel, embedded, ct);
         return id;
     }
 

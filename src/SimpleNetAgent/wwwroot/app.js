@@ -288,7 +288,13 @@ async function loadDocuments() {
       title: doc.searchable ? `${doc.name}, ${doc.chunks} passages. Click to move it.` : 'Indexed with a different embedding model. Add the file again to search it.',
       className: doc.searchable ? '' : 'stale',
     });
-    row.append(label, removeButton(`Delete document ${doc.name}`, async () => {
+    row.append(label);
+    if (doc.hasFile) {
+      const download = element('a', '↓', { href: `/api/agents/${agentId}/documents/${doc.id}/file`, download: doc.name, title: `Download ${doc.name}`, className: 'icon' });
+      download.setAttribute('aria-label', `Download ${doc.name}`);
+      row.append(download);
+    }
+    row.append(removeButton(`Delete document ${doc.name}`, async () => {
       if (!confirm(`Delete the document "${doc.name}"?`)) return;
       await api(`/api/agents/${agentId}/documents/${doc.id}`, 'DELETE');
       await loadDocuments();

@@ -80,6 +80,7 @@ aside li > :first-child, dialog li > :first-child {
 }
 li button { border-color: transparent; background: none; }
 li button[aria-current=true] { background: var(--bg); border-color: var(--line); }
+li .icon { padding: 5px 8px; color: inherit; text-decoration: none; }
 li.empty { color: var(--muted); font-size: 13px; }
 li .stale { color: var(--danger); }
 

@@ -68,14 +68,20 @@ public static class AgentApi
             await request.Body.CopyToAsync(file, ct);
             try
             {
-                var text = await Task.Run(() => DocumentReader.Read(name, file.ToArray()), ct);
-                return Results.Ok(new { Id = await knowledge.AddAsync(id, folder, name, text, ct) });
+                var content = file.ToArray();
+                var text = await Task.Run(() => DocumentReader.Read(name, content), ct);
+                return Results.Ok(new { Id = await knowledge.AddAsync(id, folder, name, content, text, ct) });
             }
             catch (FormatException ex)
             {
                 return Results.Problem(ex.Message, statusCode: 400);
             }
         });
+
+        // Always sent as a download: opened in the browser, an uploaded web page could act as the administrator.
+        agents.MapGet("/{id:guid}/documents/{documentId:guid}/file", async (Guid id, Guid documentId, Store store, CancellationToken ct) =>
+            await store.ReadDocumentFileAsync(id, documentId, ct) is { } file
+                ? Results.File(file.Content, "application/octet-stream", file.Name) : Results.NotFound());
 
         agents.MapPut("/{id:guid}/documents/{documentId:guid}/folder", async (Guid id, Guid documentId, FolderInput input, Store store, CancellationToken ct) =>
             CleanFolder(input.Folder) is not { } folder ? FolderTooLong()
