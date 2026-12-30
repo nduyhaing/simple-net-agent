@@ -56,6 +56,7 @@ public sealed partial class Store(NpgsqlDataSource db)
     {
         await ExecuteAsync(Schema, ct);
         await ExecuteAsync(UserSchema, ct);
+        await ExecuteAsync(SettingsSchema, ct);
         await ExecuteAsync(ProviderSchema, ct);
         await ExecuteAsync(McpSchema, ct);
         await ExecuteAsync(SkillSchema, ct);

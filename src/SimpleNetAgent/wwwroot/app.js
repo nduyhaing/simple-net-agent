@@ -581,10 +581,13 @@ function editUser(user) {
 
 async function loadUsers() {
   state.users = await api('/api/users');
+  $('sign-up').value = (await api('/api/settings')).signUp;
+  $('sign-up-note').textContent = state.users.some(u => u.pending)
+    ? 'Somebody is waiting for approval. Open the account below, clear Disabled and save.' : '';
   fillList($('users'), state.users, 'No users', user => {
     const row = element('li', '');
-    const label = [user.name, user.isAdmin && 'administrator', ...user.roles].filter(Boolean).join(', ');
-    row.append(element('button', label, { type: 'button', className: user.disabled ? 'disabled' : '', onclick: () => editUser(user) }));
+    const label = [user.name, user.pending && 'waits for approval', user.isAdmin && 'administrator', ...user.roles].filter(Boolean).join(', ');
+    row.append(element('button', label, { type: 'button', className: user.disabled && !user.pending ? 'disabled' : '', onclick: () => editUser(user) }));
     if (user.id !== state.user.id) row.append(removeButton(`Delete user ${user.name}`, async () => {
       if (!confirm(`Delete ${user.name} and all their chats?`)) return;
       await api(`/api/users/${user.id}`, 'DELETE');
@@ -780,16 +783,27 @@ async function loadSkills() {
   });
 }
 
-function showGate(needsSetup) {
+/** @param mode 'setup', 'signIn' or 'signUp' */
+function showGate(mode, canSignUp) {
+  const needsSetup = mode === 'setup';
+  const creates = mode !== 'signIn';
   $('gate').hidden = false;
-  $('gate-text').textContent = needsSetup ? 'Create the administrator account. The password needs at least 10 characters.' : 'Sign in to continue.';
-  $('gate-button').textContent = needsSetup ? 'Create account' : 'Sign in';
+  $('gate-text').textContent = `${needsSetup ? 'Create the administrator account.' : creates ? 'Create your account.' : 'Sign in to continue.'}${creates ? ' The password needs at least 10 characters.' : ''}`;
+  $('gate-button').textContent = creates ? 'Create account' : 'Sign in';
+  $('gate-error').hidden = true;
+  $('switch-gate').hidden = !canSignUp;
+  $('switch-gate').textContent = creates ? 'I have an account' : 'Create an account';
+  $('switch-gate').onclick = () => showGate(creates ? 'signIn' : 'signUp', canSignUp);
   const password = $('gate-form').elements.password;
-  password.autocomplete = needsSetup ? 'new-password' : 'current-password';
-  if (needsSetup) password.minLength = 10;
+  password.autocomplete = creates ? 'new-password' : 'current-password';
+  if (creates) password.minLength = 10;
+  else password.removeAttribute('minlength');
   $('gate-form').onsubmit = guardForm($('gate-form'), async data => {
-    await api(needsSetup ? '/api/setup' : '/api/login', 'POST', { name: data.get('name'), password: data.get('password') });
-    location.reload();
+    const result = await api({ setup: '/api/setup', signIn: '/api/login', signUp: '/api/sign-up' }[mode], 'POST', { name: data.get('name'), password: data.get('password') });
+    if (!result?.waits) return location.reload();
+    showGate('signIn', canSignUp);
+    $('gate-form').reset();
+    $('gate-text').textContent = 'Your account was created. You can sign in once an administrator approves it.';
   });
 }
 
@@ -837,6 +851,7 @@ $('guest-sign-in').onclick = () => location.reload();
 
 $('sign-out').onclick = guard(async () => { await api('/api/logout', 'POST'); signedOut(); });
 $('open-users').onclick = guard(async () => { await loadUsers(); editUser(null); $('users-dialog').showModal(); });
+$('sign-up').onchange = guardForm($('user-form'), () => api('/api/settings', 'PUT', { signUp: $('sign-up').value }));
 $('new-user').onclick = () => editUser(null);
 $('close-users').onclick = () => $('users-dialog').close();
 $('user-form').onsubmit = guardForm($('user-form'), saveUser);
@@ -957,7 +972,7 @@ documentDialog('text');
 guard(async () => {
   const session = await api('/api/session');
   if (!session.user) {
-    showGate(session.needsSetup);
+    showGate(session.needsSetup ? 'setup' : 'signIn', session.canSignUp);
     $('enter-as-guest').hidden = session.needsSetup || !(await api('/api/guest/agents')).length;
     return;
   }

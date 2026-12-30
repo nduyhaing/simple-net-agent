@@ -16,6 +16,7 @@
       <label>Password <input name="password" type="password" required maxlength="200"></label>
       <p id="gate-error" class="error" role="alert" hidden></p>
       <button id="gate-button" class="primary"></button>
+      <button id="switch-gate" type="button" hidden></button>
       <button id="enter-as-guest" type="button" hidden>Continue without an account</button>
     </form>
   </section>
@@ -126,6 +127,14 @@
 
   <dialog id="users-dialog">
     <h2>Users</h2>
+    <label>People can create their own account
+      <select id="sign-up">
+        <option value="closed">No, administrators create them</option>
+        <option value="approval">Yes, after an administrator approves</option>
+        <option value="open">Yes, at once</option>
+      </select>
+    </label>
+    <p id="sign-up-note" class="activity"></p>
     <ul id="users"></ul>
     <form id="user-form">
       <h2 id="user-title"></h2>

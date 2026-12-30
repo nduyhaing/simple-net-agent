@@ -2,8 +2,10 @@ using Npgsql;
 
 namespace SimpleNetAgent.Data;
 
+/// <param name="Pending">True until an administrator approves an account people created themselves. It is disabled until then.</param>
 /// <param name="Stamp">Changes with the password, which signs out every older session.</param>
-public sealed record UserRecord(Guid Id, string Name, string PasswordHash, bool IsAdmin, string[] Roles, bool Disabled, Guid Stamp, DateTime CreatedAt);
+public sealed record UserRecord(Guid Id, string Name, string PasswordHash, bool IsAdmin, string[] Roles, bool Disabled, Guid Stamp, DateTime CreatedAt,
+    bool Pending = false);
 
 public sealed record RoleRecord(string Name, Guid[] Users, string[] Agents);
 
@@ -20,13 +22,14 @@ public sealed partial class Store
             stamp uuid NOT NULL,
             created_at timestamptz NOT NULL DEFAULT now());
         CREATE UNIQUE INDEX IF NOT EXISTS users_by_name ON users (lower(name));
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS pending boolean NOT NULL DEFAULT false;
         ALTER TABLE agents ADD COLUMN IF NOT EXISTS access text NOT NULL DEFAULT 'members';
         ALTER TABLE agents ADD COLUMN IF NOT EXISTS roles text[] NOT NULL DEFAULT '{}';
         ALTER TABLE conversations ADD COLUMN IF NOT EXISTS owner_id uuid REFERENCES users ON DELETE CASCADE;
         CREATE INDEX IF NOT EXISTS conversations_by_owner ON conversations (owner_id, updated_at DESC);
         """;
 
-    private const string UserColumns = "id, name, password_hash, is_admin, roles, disabled, stamp, created_at";
+    private const string UserColumns = "id, name, password_hash, is_admin, roles, disabled, stamp, created_at, pending";
 
     public async Task<bool> HasUsersAsync(CancellationToken ct) =>
         (await QueryAsync("SELECT EXISTS (SELECT 1 FROM users)", r => r.GetBoolean(0), ct))[0];
@@ -72,9 +75,9 @@ public sealed partial class Store
         try
         {
             await ExecuteAsync("""
-                INSERT INTO users (id, name, password_hash, is_admin, roles, disabled, stamp) VALUES ($1, $2, $3, $4, $5, $6, $7)
-                ON CONFLICT (id) DO UPDATE SET name = $2, password_hash = $3, is_admin = $4, roles = $5, disabled = $6, stamp = $7
-                """, ct, u.Id, u.Name, u.PasswordHash, u.IsAdmin, u.Roles, u.Disabled, u.Stamp);
+                INSERT INTO users (id, name, password_hash, is_admin, roles, disabled, stamp, pending) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                ON CONFLICT (id) DO UPDATE SET name = $2, password_hash = $3, is_admin = $4, roles = $5, disabled = $6, stamp = $7, pending = $8
+                """, ct, u.Id, u.Name, u.PasswordHash, u.IsAdmin, u.Roles, u.Disabled, u.Stamp, u.Pending);
             return true;
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
@@ -110,5 +113,6 @@ public sealed partial class Store
         """, ct, name);
 
     private static UserRecord ReadUser(NpgsqlDataReader r) => new(
-        r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetBoolean(3), r.GetFieldValue<string[]>(4), r.GetBoolean(5), r.GetGuid(6), r.GetDateTime(7));
+        r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetBoolean(3), r.GetFieldValue<string[]>(4), r.GetBoolean(5), r.GetGuid(6), r.GetDateTime(7),
+        r.GetBoolean(8));
 }

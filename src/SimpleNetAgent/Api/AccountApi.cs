@@ -11,6 +11,7 @@ public static class AccountApi
     private const int MaxPasswordLength = 200;
 
     public sealed record Credentials(string? Name, string? Password);
+    public sealed record SettingsInput(string? SignUp);
     public sealed record PasswordChange(string? Current, string? New);
     public sealed record UserInput(string? Name, string? Password, bool IsAdmin, string[]? Roles, bool Disabled);
 
@@ -22,7 +23,8 @@ public static class AccountApi
         app.MapGet("/api/session", async (HttpContext http, Store store, CancellationToken ct) =>
         {
             var user = CurrentUser.From(http.User);
-            return new { NeedsSetup = user is null && !await store.HasUsersAsync(ct), User = user };
+            var needsSetup = user is null && !await store.HasUsersAsync(ct);
+            return new { NeedsSetup = needsSetup, CanSignUp = user is null && !needsSetup && await store.GetSignUpAsync(ct) != SignUp.Closed, User = user };
         });
 
         app.MapPost("/api/setup", async (Credentials input, HttpContext http, Store store, PasswordHasher<string> hasher, CancellationToken ct) =>
@@ -35,6 +37,20 @@ public static class AccountApi
             return Results.NoContent();
         }).RequireRateLimiting(AuthRegistration.SignInLimit);
 
+        app.MapPost("/api/sign-up", async (Credentials input, HttpContext http, Store store, PasswordHasher<string> hasher, CancellationToken ct) =>
+        {
+            var mode = await store.GetSignUpAsync(ct);
+            // The first account is the administrator's, which only the setup creates.
+            if (mode == SignUp.Closed || !await store.HasUsersAsync(ct))
+                return Results.Problem("Ask an administrator for an account.", statusCode: 403);
+            if (Problem(input.Name, input.Password) is { } problem) return problem;
+            var waits = mode != SignUp.Open;
+            var user = NewUser(input.Name!, hasher.HashPassword("", input.Password!), isAdmin: false, []) with { Disabled = waits, Pending = waits };
+            if (!await store.SaveUserAsync(user, ct)) return NameTaken();
+            if (!waits) await http.SignInAsync(CurrentUser.ToPrincipal(user));
+            return Results.Ok(new { Waits = waits });
+        }).RequireRateLimiting(AuthRegistration.SignUpLimit);
+
         app.MapPost("/api/login", async (Credentials input, HttpContext http, Store store, PasswordHasher<string> hasher, CancellationToken ct) =>
         {
             var user = await store.FindUserByNameAsync(input.Name?.Trim() ?? "", ct);
@@ -42,6 +58,8 @@ public static class AccountApi
             var hash = user?.PasswordHash ?? UnknownUserHash.Value;
             var matches = input.Password is { Length: > 0 and <= MaxPasswordLength }
                 && hasher.VerifyHashedPassword("", hash, input.Password) != PasswordVerificationResult.Failed;
+            if (user is { Pending: true } && matches)
+                return Results.Problem("An administrator has to approve your account first.", statusCode: 400);
             if (user is null || !matches || user.Disabled)
                 return Results.Problem("The name or password is wrong.", statusCode: 400);
             await http.SignInAsync(CurrentUser.ToPrincipal(user));
@@ -85,7 +103,7 @@ public static class AccountApi
                 return Results.Problem("You cannot disable yourself or give up your own administrator rights.", statusCode: 400);
             var newPassword = !string.IsNullOrEmpty(input.Password);
             if (Problem(input.Name, newPassword ? input.Password : new string('-', MinPasswordLength)) is { } problem) return problem;
-            user = user with { Name = input.Name!.Trim(), IsAdmin = input.IsAdmin, Roles = CleanRoles(input.Roles), Disabled = input.Disabled };
+            user = user with { Name = input.Name!.Trim(), IsAdmin = input.IsAdmin, Roles = CleanRoles(input.Roles), Disabled = input.Disabled, Pending = user.Pending && input.Disabled };
             if (newPassword) user = user with { PasswordHash = hasher.HashPassword("", input.Password!), Stamp = Guid.NewGuid() };
             return await store.SaveUserAsync(user, ct) ? Results.Ok(Public(user)) : NameTaken();
         });
@@ -93,6 +111,17 @@ public static class AccountApi
         users.MapDelete("/{id:guid}", async (Guid id, CurrentUser me, Store store, CancellationToken ct) =>
             id == me.Id ? Results.Problem("You cannot delete your own account.", statusCode: 400)
             : await store.DeleteUserAsync(id, ct) ? Results.NoContent() : Results.NotFound());
+
+        var settings = app.MapGroup("/api/settings").RequireAuthorization(CurrentUser.AdminPolicy);
+
+        settings.MapGet("/", async (Store store, CancellationToken ct) => new { SignUp = await store.GetSignUpAsync(ct) });
+
+        settings.MapPut("/", async (SettingsInput input, Store store, CancellationToken ct) =>
+        {
+            if (!SignUp.IsValid(input.SignUp)) return Results.Problem("Choose closed, approval or open.", statusCode: 400);
+            await store.SetSignUpAsync(input.SignUp!, ct);
+            return Results.NoContent();
+        });
 
         var roles = app.MapGroup("/api/roles").RequireAuthorization(CurrentUser.AdminPolicy);
 
@@ -129,7 +158,7 @@ public static class AccountApi
         new(Guid.NewGuid(), name.Trim(), hash, isAdmin, roles, false, Guid.NewGuid(), DateTime.UtcNow);
 
     /// <summary>What the browser may see: everything but the password hash and session stamp.</summary>
-    private static object Public(UserRecord u) => new { u.Id, u.Name, u.IsAdmin, u.Roles, u.Disabled, u.CreatedAt };
+    private static object Public(UserRecord u) => new { u.Id, u.Name, u.IsAdmin, u.Roles, u.Disabled, u.Pending, u.CreatedAt };
 
     internal static string[] CleanRoles(string[]? roles) =>
         [.. (roles ?? []).Select(r => r.Trim().ToLowerInvariant()).Where(r => r.Length > 0).Distinct()];
