@@ -10,10 +10,11 @@ public static class AccountApi
     private const int MinPasswordLength = 10;
     private const int MaxPasswordLength = 200;
 
-    public sealed record Credentials(string? Name, string? Password);
+    public sealed record Credentials(string? Name, string? Password, string? Code = null);
+    public sealed record TwoFactorInput(string? Password, string? Ticket, string? Code);
     public sealed record SettingsInput(string? SignUp);
     public sealed record PasswordChange(string? Current, string? New);
-    public sealed record UserInput(string? Name, string? Password, bool IsAdmin, string[]? Roles, bool Disabled);
+    public sealed record UserInput(string? Name, string? Password, bool IsAdmin, string[]? Roles, bool Disabled, bool ResetTwoFactor = false);
 
     /// <param name="Name">The role to change, or null for a new one.</param>
     public sealed record RoleInput(string? Name, string? NewName, Guid[]? Users);
@@ -51,7 +52,7 @@ public static class AccountApi
             return Results.Ok(new { Waits = waits });
         }).RequireRateLimiting(AuthRegistration.SignUpLimit);
 
-        app.MapPost("/api/login", async (Credentials input, HttpContext http, Store store, PasswordHasher<string> hasher, CancellationToken ct) =>
+        app.MapPost("/api/login", async (Credentials input, HttpContext http, Store store, TwoFactor twoFactor, PasswordHasher<string> hasher, CancellationToken ct) =>
         {
             var user = await store.FindUserByNameAsync(input.Name?.Trim() ?? "", ct);
             // Hash even for unknown names, so the response time does not reveal which names exist.
@@ -62,6 +63,8 @@ public static class AccountApi
                 return Results.Problem("An administrator has to approve your account first.", statusCode: 400);
             if (user is null || !matches || user.Disabled)
                 return Results.Problem("The name or password is wrong.", statusCode: 400);
+            if (user.TwoFactorSecret is not null && await twoFactor.ProblemAsync(user, input.Code, ct) is { } wrong)
+                return Results.Problem(wrong, statusCode: 400, extensions: new Dictionary<string, object?> { ["needsCode"] = true });
             await http.SignInAsync(CurrentUser.ToPrincipal(user));
             return Results.NoContent();
         }).RequireRateLimiting(AuthRegistration.SignInLimit);
@@ -75,7 +78,7 @@ public static class AccountApi
         app.MapPost("/api/password", async (PasswordChange input, CurrentUser me, HttpContext http, Store store, PasswordHasher<string> hasher, CancellationToken ct) =>
         {
             if (await store.FindUserAsync(me.Id, ct) is not { } user) return Results.NotFound();
-            if (hasher.VerifyHashedPassword("", user.PasswordHash, input.Current ?? "") == PasswordVerificationResult.Failed)
+            if (!Matches(hasher, user, input.Current))
                 return Results.Problem("The current password is wrong.", statusCode: 400);
             if (Problem(user.Name, input.New) is { } problem) return problem;
             user = user with { PasswordHash = hasher.HashPassword("", input.New!), Stamp = Guid.NewGuid() };
@@ -83,6 +86,45 @@ public static class AccountApi
             await http.SignInAsync(CurrentUser.ToPrincipal(user));
             return Results.NoContent();
         }).RequireAuthorization().RequireRateLimiting(AuthRegistration.SignInLimit);
+
+        var second = app.MapGroup("/api/two-factor").RequireAuthorization();
+
+        second.MapGet("/", async (CurrentUser me, Store store, CancellationToken ct) => new
+        {
+            On = (await store.FindUserAsync(me.Id, ct))?.TwoFactorSecret is not null,
+            RecoveryCodes = await store.CountRecoveryCodesAsync(me.Id, ct),
+        });
+
+        second.MapPost("/start", async (TwoFactorInput input, CurrentUser me, Store store, TwoFactor twoFactor, PasswordHasher<string> hasher, CancellationToken ct) =>
+        {
+            if (await store.FindUserAsync(me.Id, ct) is not { } user) return Results.NotFound();
+            if (!Matches(hasher, user, input.Password)) return Results.Problem("The password is wrong.", statusCode: 400);
+            return user.TwoFactorSecret is null ? Results.Ok(twoFactor.Start(user))
+                : Results.Problem("Two-step sign-in is already on. Turn it off first.", statusCode: 409);
+        }).RequireRateLimiting(AuthRegistration.SignInLimit);
+
+        second.MapPost("/confirm", async (TwoFactorInput input, CurrentUser me, HttpContext http, Store store, TwoFactor twoFactor, CancellationToken ct) =>
+        {
+            if (await store.FindUserAsync(me.Id, ct) is not { } user) return Results.NotFound();
+            if (user.TwoFactorSecret is not null) return Results.Problem("Two-step sign-in is already on.", statusCode: 409);
+            var stamp = Guid.NewGuid();
+            if (await twoFactor.ConfirmAsync(user, input.Ticket, input.Code, stamp, ct) is not { } codes)
+                return Results.Problem("That code is wrong. Check that the clock of your phone is right.", statusCode: 400);
+            await http.SignInAsync(CurrentUser.ToPrincipal(user with { Stamp = stamp }));
+            return Results.Ok(new { RecoveryCodes = codes });
+        }).RequireRateLimiting(AuthRegistration.SignInLimit);
+
+        second.MapPost("/off", async (TwoFactorInput input, CurrentUser me, HttpContext http, Store store, TwoFactor twoFactor, PasswordHasher<string> hasher, CancellationToken ct) =>
+        {
+            if (await store.FindUserAsync(me.Id, ct) is not { } user) return Results.NotFound();
+            if (user.TwoFactorSecret is null) return Results.NoContent();
+            if (!Matches(hasher, user, input.Password)) return Results.Problem("The password is wrong.", statusCode: 400);
+            if (await twoFactor.ProblemAsync(user, input.Code, ct) is { } wrong) return Results.Problem(wrong, statusCode: 400);
+            var stamp = Guid.NewGuid();
+            await store.SetTwoFactorAsync(user.Id, null, 0, [], stamp, ct);
+            await http.SignInAsync(CurrentUser.ToPrincipal(user with { Stamp = stamp }));
+            return Results.NoContent();
+        }).RequireRateLimiting(AuthRegistration.SignInLimit);
 
         var users = app.MapGroup("/api/users").RequireAuthorization(CurrentUser.AdminPolicy);
 
@@ -105,7 +147,14 @@ public static class AccountApi
             if (Problem(input.Name, newPassword ? input.Password : new string('-', MinPasswordLength)) is { } problem) return problem;
             user = user with { Name = input.Name!.Trim(), IsAdmin = input.IsAdmin, Roles = CleanRoles(input.Roles), Disabled = input.Disabled, Pending = user.Pending && input.Disabled };
             if (newPassword) user = user with { PasswordHash = hasher.HashPassword("", input.Password!), Stamp = Guid.NewGuid() };
-            return await store.SaveUserAsync(user, ct) ? Results.Ok(Public(user)) : NameTaken();
+            if (!await store.SaveUserAsync(user, ct)) return NameTaken();
+            // For people who lost their phone. Nobody can do this to themselves, as that would skip the code.
+            if (input.ResetTwoFactor && id != me.Id && user.TwoFactorSecret is not null)
+            {
+                await store.SetTwoFactorAsync(id, null, 0, [], Guid.NewGuid(), ct);
+                user = user with { TwoFactorSecret = null };
+            }
+            return Results.Ok(Public(user));
         });
 
         users.MapDelete("/{id:guid}", async (Guid id, CurrentUser me, Store store, CancellationToken ct) =>
@@ -154,11 +203,14 @@ public static class AccountApi
 
     private static readonly Lazy<string> UnknownUserHash = new(() => new PasswordHasher<string>().HashPassword("", Guid.NewGuid().ToString()));
 
+    private static bool Matches(PasswordHasher<string> hasher, UserRecord user, string? password) =>
+        password is { Length: > 0 and <= MaxPasswordLength } && hasher.VerifyHashedPassword("", user.PasswordHash, password) != PasswordVerificationResult.Failed;
+
     private static UserRecord NewUser(string name, string hash, bool isAdmin, string[] roles) =>
         new(Guid.NewGuid(), name.Trim(), hash, isAdmin, roles, false, Guid.NewGuid(), DateTime.UtcNow);
 
-    /// <summary>What the browser may see: everything but the password hash and session stamp.</summary>
-    private static object Public(UserRecord u) => new { u.Id, u.Name, u.IsAdmin, u.Roles, u.Disabled, u.Pending, u.CreatedAt };
+    /// <summary>What the browser may see: everything but the password hash, session stamp and second secret.</summary>
+    private static object Public(UserRecord u) => new { u.Id, u.Name, u.IsAdmin, u.Roles, u.Disabled, u.Pending, TwoFactor = u.TwoFactorSecret is not null, u.CreatedAt };
 
     internal static string[] CleanRoles(string[]? roles) =>
         [.. (roles ?? []).Select(r => r.Trim().ToLowerInvariant()).Where(r => r.Length > 0).Distinct()];

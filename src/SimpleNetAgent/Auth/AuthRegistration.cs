@@ -16,6 +16,7 @@ public static class AuthRegistration
     public static void AddAccounts(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddSingleton<PasswordHasher<string>>();
+        services.AddSingleton<TwoFactor>();
 
         // Without a fixed place for these keys, every new container would sign everybody out.
         var protection = services.AddDataProtection().SetApplicationName("SimpleNetAgent");

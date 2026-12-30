@@ -23,7 +23,10 @@ async function api(path, method = 'GET', body) {
     body: body && JSON.stringify(body),
   });
   if (response.status === 401) return signedOut();
-  if (!response.ok) throw new Error(await problem(response));
+  if (!response.ok) {
+    const details = await response.clone().json().catch(() => null);
+    throw Object.assign(new Error(await problem(response)), { needsCode: details?.needsCode });
+  }
   return response.status === 204 ? null : response.json();
 }
 
@@ -575,6 +578,7 @@ function editUser(user) {
   form.elements.isAdmin.checked = user?.isAdmin ?? false;
   form.elements.disabled.checked = user?.disabled ?? false;
   form.elements.password.required = !user;
+  $('reset-second').hidden = !user?.twoFactor || user.id === state.user.id;
   form.elements.password.placeholder = user ? 'Leave empty to keep the current one' : 'At least 10 characters';
   form.querySelector('.error').hidden = true;
 }
@@ -586,7 +590,7 @@ async function loadUsers() {
     ? 'Somebody is waiting for approval. Open the account below, clear Disabled and save.' : '';
   fillList($('users'), state.users, 'No users', user => {
     const row = element('li', '');
-    const label = [user.name, user.pending && 'waits for approval', user.isAdmin && 'administrator', ...user.roles].filter(Boolean).join(', ');
+    const label = [user.name, user.pending && 'waits for approval', user.isAdmin && 'administrator', user.twoFactor && 'two-step', ...user.roles].filter(Boolean).join(', ');
     row.append(element('button', label, { type: 'button', className: user.disabled && !user.pending ? 'disabled' : '', onclick: () => editUser(user) }));
     if (user.id !== state.user.id) row.append(removeButton(`Delete user ${user.name}`, async () => {
       if (!confirm(`Delete ${user.name} and all their chats?`)) return;
@@ -606,9 +610,43 @@ async function saveUser(data) {
     roles: splitRoles(data.get('roles')),
     isAdmin: data.has('isAdmin'),
     disabled: data.has('disabled'),
+    resetTwoFactor: data.has('resetTwoFactor'),
   });
   await loadUsers();
   editUser(null);
+}
+
+// ---- Two-step sign-in ----
+
+/** The dialog goes through the steps start, confirm and codes, or shows off when it is already on. */
+function showSecond(step, data = {}) {
+  const form = $('second-form');
+  form.reset();
+  form.querySelector('.error').hidden = true;
+  $('second-text').textContent = {
+    start: 'With this on, signing in also takes a code from an app on your phone, such as Google Authenticator or Microsoft Authenticator. Enter your password to begin.',
+    confirm: 'Scan the picture with the app, or type in the key. Then enter the code the app shows.',
+    codes: 'Two-step sign-in is on. Keep these recovery codes in a safe place. Each works once if you lose your phone, and they are shown only now.',
+    off: `Two-step sign-in is on, with ${data.recoveryCodes} recovery codes left. To turn it off, enter your password and a code.`,
+  }[step];
+  $('second-picture').hidden = $('second-secret').hidden = step !== 'confirm';
+  $('second-picture').src = data.picture ?? 'data:,';
+  $('second-secret').textContent = data.secret ? `Key: ${data.secret.match(/.{1,4}/g).join(' ')}` : '';
+  $('second-codes').hidden = step !== 'codes';
+  $('second-codes').textContent = step === 'codes' ? data.recoveryCodes.join('\n') : '';
+  $('second-password').hidden = step === 'confirm' || step === 'codes';
+  $('second-code').hidden = step === 'start' || step === 'codes';
+  $('second-button').hidden = step === 'codes';
+  $('second-button').textContent = { start: 'Continue', confirm: 'Turn on', off: 'Turn off' }[step] ?? '';
+  form.onsubmit = guardForm(form, async entered => {
+    const input = { password: entered.get('password'), code: entered.get('code'), ticket: data.ticket };
+    if (step === 'start') showSecond('confirm', await api('/api/two-factor/start', 'POST', input));
+    else if (step === 'confirm') showSecond('codes', await api('/api/two-factor/confirm', 'POST', input));
+    else if (step === 'off') {
+      await api('/api/two-factor/off', 'POST', input);
+      $('second-dialog').close();
+    }
+  });
 }
 
 // ---- Roles ----
@@ -791,6 +829,8 @@ function showGate(mode, canSignUp) {
   $('gate-text').textContent = `${needsSetup ? 'Create the administrator account.' : creates ? 'Create your account.' : 'Sign in to continue.'}${creates ? ' The password needs at least 10 characters.' : ''}`;
   $('gate-button').textContent = creates ? 'Create account' : 'Sign in';
   $('gate-error').hidden = true;
+  $('gate-code').hidden = true;
+  $('gate-form').elements.code.value = '';
   $('switch-gate').hidden = !canSignUp;
   $('switch-gate').textContent = creates ? 'I have an account' : 'Create an account';
   $('switch-gate').onclick = () => showGate(creates ? 'signIn' : 'signUp', canSignUp);
@@ -799,7 +839,13 @@ function showGate(mode, canSignUp) {
   if (creates) password.minLength = 10;
   else password.removeAttribute('minlength');
   $('gate-form').onsubmit = guardForm($('gate-form'), async data => {
-    const result = await api({ setup: '/api/setup', signIn: '/api/login', signUp: '/api/sign-up' }[mode], 'POST', { name: data.get('name'), password: data.get('password') });
+    const result = await api({ setup: '/api/setup', signIn: '/api/login', signUp: '/api/sign-up' }[mode], 'POST', { name: data.get('name'), password: data.get('password'), code: data.get('code') }).catch(error => {
+      if (error.needsCode) {
+        $('gate-code').hidden = false;
+        $('gate-form').elements.code.focus();
+      }
+      throw error;
+    });
     if (!result?.waits) return location.reload();
     showGate('signIn', canSignUp);
     $('gate-form').reset();
@@ -928,6 +974,13 @@ $('preferences-form').onsubmit = guardForm($('preferences-form'), async data => 
   $('preferences-dialog').close();
 });
 $('open-password').onclick = () => { $('password-form').reset(); $('password-form').querySelector('.error').hidden = true; $('password-dialog').showModal(); };
+$('open-second').onclick = guard(async () => {
+  const status = await api('/api/two-factor');
+  showSecond(status.on ? 'off' : 'start', status);
+  $('second-dialog').showModal();
+});
+$('close-second').onclick = () => $('second-dialog').close();
+$('second-dialog').onclose = () => showSecond('start'); // Leaves no key or recovery code in the page.
 $('close-password').onclick = () => $('password-dialog').close();
 $('password-form').onsubmit = guardForm($('password-form'), async data => {
   await api('/api/password', 'POST', { current: data.get('current'), new: data.get('new') });

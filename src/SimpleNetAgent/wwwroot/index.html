@@ -14,6 +14,7 @@
       <p id="gate-text"></p>
       <label>Name <input name="name" required maxlength="100" autocomplete="username"></label>
       <label>Password <input name="password" type="password" required maxlength="200"></label>
+      <label id="gate-code" hidden>Code <input name="code" maxlength="40" autocomplete="one-time-code"></label>
       <p id="gate-error" class="error" role="alert" hidden></p>
       <button id="gate-button" class="primary"></button>
       <button id="switch-gate" type="button" hidden></button>
@@ -69,6 +70,7 @@
     <div class="row">
       <button id="open-preferences" type="button">Preferences</button>
       <button id="open-password" type="button">Password</button>
+      <button id="open-second" type="button">Two-step sign-in</button>
       <button id="sign-out" type="button">Sign out</button>
     </div>
     <p id="model"></p>
@@ -143,6 +145,7 @@
       <label>Roles <input name="roles" placeholder="hr, finance"></label>
       <label><input name="isAdmin" type="checkbox"> Administrator</label>
       <label><input name="disabled" type="checkbox"> Disabled</label>
+      <label id="reset-second"><input name="resetTwoFactor" type="checkbox"> Turn off two-step sign-in, for somebody who lost the phone</label>
       <p class="error" role="alert" hidden></p>
       <div class="row">
         <button id="new-user" type="button">New user</button>
@@ -330,6 +333,24 @@
         <span class="spacer"></span>
         <button id="close-password" type="button">Cancel</button>
         <button class="primary">Change password</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="second-dialog">
+    <form id="second-form">
+      <h2>Two-step sign-in</h2>
+      <p id="second-text"></p>
+      <img id="second-picture" alt="QR code for the authenticator app" hidden>
+      <p id="second-secret" hidden></p>
+      <pre id="second-codes" hidden></pre>
+      <label id="second-password">Password <input name="password" type="password" maxlength="200" autocomplete="current-password"></label>
+      <label id="second-code">Code <input name="code" maxlength="40" autocomplete="one-time-code"></label>
+      <p class="error" role="alert" hidden></p>
+      <div class="row">
+        <span class="spacer"></span>
+        <button id="close-second" type="button">Close</button>
+        <button id="second-button" class="primary"></button>
       </div>
     </form>
   </dialog>

@@ -140,6 +140,8 @@ dialog {
 #viewer-body .plain { white-space: pre-wrap; }
 #viewer-actions { margin: 0; }
 a.button { text-decoration: none; }
+#second-picture { display: block; margin: 0 auto 12px; }
+#second-secret { overflow-wrap: anywhere; }
 table { width: 100%; margin: 0 0 16px; border-collapse: collapse; font-size: 14px; }
 th, td { padding: 4px 6px; border-bottom: 1px solid var(--line); text-align: right; font-variant-numeric: tabular-nums; }
 th:first-child, td:first-child { text-align: left; overflow-wrap: anywhere; }
