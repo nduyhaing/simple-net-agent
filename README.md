@@ -13,6 +13,8 @@ Azure OpenAI and other model services.
 - **Tools**: time, calculator, weather, web pages, web search and any MCP server.
 - **Skills**: written instructions an agent opens when a task needs them.
 - **Knowledge** from PDF, Word and text files, web pages and pasted text, found by meaning and by exact words.
+- **Drafts and copies**: prepare an agent before others see it, or start from a copy of another one.
+- **Long chats** stay usable: their older part is summarized for the model.
 - **Chat** with streaming replies, attached files and pictures, automatic titles, history, search, ratings,
   share links and personal preferences.
 - **Access** by account, role and agent, with optional guests who need no account.
@@ -132,6 +134,23 @@ still knows them in later questions. Guests cannot attach files, and share links
 Ollama gives a model little room by default, so a local model reads only the first 8,000 characters of attached
 text. The app says so when it cuts a file. To raise the limit, increase the context length in Ollama's settings
 and then `OLLAMA_ATTACHED_CHARACTERS`. Other services get up to 100,000 characters.
+
+## Long chats
+
+A model can read only so much at once. When a chat grows too long, the app writes a short summary of its older
+part in the background. The model then gets that summary, your own short messages from that part word for word, and
+the newest messages. You still see the whole chat. A summary can lose or distort details, above all with a small
+model, so for something new it is better to start a new chat.
+
+This happens after about 4,000 characters with Ollama, half of `OLLAMA_ATTACHED_CHARACTERS`, and after 50,000 with
+other services. Files from the older part stay available as long as there is room for them.
+
+## Drafts, copies and limits
+
+- Clear **Published** to keep an agent as a draft that only administrators can use.
+- **Duplicate** copies the settings and documents of an agent to a new draft. Chats stay with the original.
+- **Longest answer** stops an answer that gets too long, and says so. For an agent that thinks first, the thoughts
+  count too, so leave enough room.
 
 ## Accounts and access
 

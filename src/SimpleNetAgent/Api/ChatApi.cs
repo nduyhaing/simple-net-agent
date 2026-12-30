@@ -62,13 +62,13 @@ public static class ChatApi
         }
 
         var conversationId = input.ConversationId ?? Guid.NewGuid();
-        var (summary, until) = await store.GetSummaryAsync(conversationId, ct);
+        var (recalled, until) = await services.Memory.RecallAsync(agent, conversationId, ct);
         var history = await store.ListMessagesAsync(conversationId, ChatMemory.MaxMessages, ct, after: until);
         var earlier = await store.ListAttachmentsAsync(conversationId, MaxEarlierFiles, ct);
         List<(string, string, IReadOnlyList<Attachment>)> turns = [];
-        if (summary.Length > 0)
+        if (recalled.Length > 0)
         {
-            turns.Add(("user", $"These are the notes of the earlier part of our chat:\n{summary}", [.. earlier.Where(a => a.MessageId <= until).Select(a => a.File)]));
+            turns.Add(("user", recalled, [.. earlier.Where(a => a.MessageId <= until).Select(a => a.File)]));
             turns.Add(("assistant", "Thank you, I will keep them in mind.", []));
         }
         turns.AddRange(history.Select(m => (m.Role, m.Content, (IReadOnlyList<Attachment>)[.. earlier.Where(a => a.MessageId == m.Id).Select(a => a.File)])));

@@ -16,6 +16,14 @@ public class ChatMemoryTests
         Assert.Equal(expected, ChatMemory.CountOlder(lengths, limit: 1000));
 
     [Fact]
+    public void The_users_newest_short_messages_are_kept_word_for_word()
+    {
+        var text = ChatMemory.Compose("Notes.", ["Budget: 4350", "I am\nTomasz", "too old"], room: 24);
+        Assert.EndsWith("Notes.\n\nIn that part I also wrote, word for word:\n- I am Tomasz\n- Budget: 4350", text);
+        Assert.EndsWith("Notes.", ChatMemory.Compose("Notes.", [], room: 24));
+    }
+
+    [Fact]
     public void Many_short_messages_are_summarized_too() =>
         Assert.Equal(22, ChatMemory.CountOlder([.. Enumerable.Repeat(1, 42)], limit: 1000));
 }

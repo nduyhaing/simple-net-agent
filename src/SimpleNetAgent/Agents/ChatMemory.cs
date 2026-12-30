@@ -14,6 +14,27 @@ public sealed class ChatMemory(Store store, ChatClients clients, IHostApplicatio
     /// <summary>How many messages can wait for a summary. Also a safety limit in case summaries keep failing.</summary>
     public const int MaxMessages = 40;
     private const int MaxSummary = 2000;
+    private const int ShortMessage = 300;
+
+    /// <summary>What to tell the model about the summarized part, or an empty text, and the last message it covers.</summary>
+    public async Task<(string Text, long Until)> RecallAsync(AgentRecord agent, Guid conversationId, CancellationToken ct)
+    {
+        var (summary, until) = await store.GetSummaryAsync(conversationId, ct);
+        if (summary.Length == 0) return ("", 0);
+        var written = await store.ListShortQuestionsAsync(conversationId, until, ShortMessage, ct);
+        return (Compose(summary, written, await clients.ChatCharactersAsync(agent, ct) / 4), until);
+    }
+
+    /// <summary>
+    /// Adds the user's own short messages word for word. That is where names and numbers usually are, and small models
+    /// lose some of them in a summary.
+    /// </summary>
+    internal static string Compose(string summary, IEnumerable<string> newestFirst, int room)
+    {
+        var kept = newestFirst.TakeWhile(m => (room -= m.Length) >= 0).Reverse().ToList();
+        var text = $"These are the notes of the earlier part of our chat:\n{summary}";
+        return kept.Count == 0 ? text : $"{text}\n\nIn that part I also wrote, word for word:\n" + string.Join('\n', kept.Select(m => "- " + m.ReplaceLineEndings(" ")));
+    }
 
     /// <summary>
     /// Summarizes in the background, so that nobody waits for it. When the next question comes first, or the app stops,
@@ -49,7 +70,8 @@ public sealed class ChatMemory(Store store, ChatClients clients, IHostApplicatio
         var reply = await client.GetResponseAsync(
         [
             new(ChatRole.System, "You keep the notes of a chat. Write new notes that replace the old ones, in the language of the chat, in at most 150 words. "
-                + "Keep every name, number, date, decision and wish of the user, also those from the notes so far. Write only the notes."),
+                + "Keep every name, number, date, decision and wish of the user, also those from the notes so far. "
+                + "Write only what was really said: never guess, and leave out what is unknown. Write plain sentences and nothing but the notes."),
             new(ChatRole.User, text + "New notes:"),
         ], cancellationToken: ct);
         foreach (var (model, tokens) in meter.Totals)

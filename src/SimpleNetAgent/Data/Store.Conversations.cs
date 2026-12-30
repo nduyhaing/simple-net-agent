@@ -124,6 +124,11 @@ public sealed partial class Store
         (await QueryAsync("SELECT summary, summarized_until FROM conversations WHERE id = $1", r => (r.GetString(0), r.GetInt64(1)), ct, conversationId))
             .FirstOrDefault(("", 0L));
 
+    /// <summary>What the user wrote in short messages of the summarized part, newest first.</summary>
+    public Task<List<string>> ListShortQuestionsAsync(Guid conversationId, long until, int maxLength, CancellationToken ct) => QueryAsync("""
+        SELECT content FROM messages WHERE conversation_id = $1 AND id <= $2 AND role = 'user' AND length(content) <= $3 ORDER BY id DESC LIMIT 50
+        """, r => r.GetString(0), ct, conversationId, until, maxLength);
+
     /// <summary>Does nothing when another summary was saved meanwhile.</summary>
     public Task SaveSummaryAsync(Guid conversationId, long oldUntil, long until, string summary, CancellationToken ct) =>
         ExecuteAsync("UPDATE conversations SET summary = $4, summarized_until = $3 WHERE id = $1 AND summarized_until = $2", ct, conversationId, oldUntil, until, summary);
