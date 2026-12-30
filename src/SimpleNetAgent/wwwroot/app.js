@@ -489,7 +489,7 @@ function showMcpChoice(agent) {
         const tools = await api(`/api/mcp-servers/${server.value}/tools`, 'POST');
         const options = tools.map(t => ({ value: `${server.value}/${t.name}`, label: t.name, title: t.description }));
         const chosen = state.mcpTools.get(server.value);
-        checkboxes(list, '', options, chosen.length ? chosen : options.map(o => o.value), 'The server has no tools.');
+        checkboxes(list, '', options, !server.checked ? [] : chosen.length ? chosen : options.map(o => o.value), 'The server has no tools.');
       } finally { button.disabled = false; }
     });
     list.onchange = () => {
@@ -499,7 +499,9 @@ function showMcpChoice(agent) {
       describe();
     };
     server.onchange = () => {
-      if (server.checked && !state.mcpTools.get(server.value).length) boxes().forEach(b => { b.checked = true; });
+      boxes().forEach(b => { b.checked = server.checked; });
+      state.mcpTools.set(server.value, []);
+      describe();
     };
     describe();
     server.parentElement.after(button, list);

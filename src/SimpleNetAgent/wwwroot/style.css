@@ -137,6 +137,9 @@ dialog {
 }
 #viewer-dialog { width: min(800px, calc(100vw - 32px)); }
 #viewer-body { max-height: 65dvh; overflow-y: auto; }
+#viewer-body ul { list-style: disc; }
+#viewer-body ol { list-style: decimal; }
+#viewer-body li { display: list-item; }
 #viewer-body .plain { white-space: pre-wrap; }
 #viewer-actions { margin: 0; }
 a.button { text-decoration: none; }
