@@ -1,68 +1,152 @@
 # Simple Net Agent
 
-A small AI agent app in .NET. It runs on your own computer in Rancher Desktop and uses either
-a local model (Ollama) or Azure OpenAI.
+A small AI agent platform in .NET that you run yourself. It works offline with a local model in Ollama, or with
+Azure OpenAI and other model services.
 
-- Create agents with their own instructions and tools
-- Give an agent tools: weather, web pages, web search and any MCP server
-- Give an agent skills: written instructions it opens when a task needs them
-- Give an agent PDF, Word and text documents to answer from, sorted into folders
-- Let one agent ask others for help
-- Chat with streaming replies and saved history
-- Sign in with your own account, and choose by role who can use which agent
+## Features
 
-## Run it
+- **Agents** with their own instructions, model, temperature and tools. One agent can ask others for help.
+- **Models** from Ollama, Azure OpenAI, OpenAI, Anthropic, Google Gemini or any OpenAI-compatible service.
+- **Tools**: time, calculator, weather, web pages, web search and any MCP server.
+- **Skills**: written instructions an agent opens when a task needs them.
+- **Knowledge** from PDF, Word and text files, found by meaning and by exact words.
+- **Chat** with streaming replies, history, search, ratings, share links and personal preferences.
+- **Access** by account, role and agent, with optional guests who need no account.
+- **Administration** of users, models, tools and skills, with token statistics.
 
-You need Windows, [Rancher Desktop](https://rancherdesktop.io) and, for local models,
-[Ollama](https://ollama.com).
+## Architecture
+
+```mermaid
+flowchart LR
+    browser["Browser<br/>HTML and JavaScript"] -->|HTTP, streamed replies| app
+    subgraph rancher["Rancher Desktop"]
+        app["ASP.NET Core app<br/>API, agents, search"] --> db[("PostgreSQL<br/>+ pgvector")]
+    end
+    app --> models["Ollama, Azure OpenAI<br/>or another model service"]
+    app --> tools["MCP servers,<br/>weather, web"]
+```
+
+One app and one database. The app serves the web page, runs the agents and searches the documents.
+PostgreSQL holds everything else: accounts, agents, chats, documents and their vectors.
+
+## Technologies
+
+- .NET 11 and ASP.NET Core minimal APIs
+- [Microsoft Agent Framework](https://github.com/microsoft/agent-framework) and Microsoft.Extensions.AI
+- [Model Context Protocol C# SDK](https://github.com/modelcontextprotocol/csharp-sdk)
+- PostgreSQL 17 with [pgvector](https://github.com/pgvector/pgvector)
+- [PdfPig](https://github.com/UglyToad/PdfPig) for reading PDF files
+- Plain HTML, CSS and JavaScript, with no build step
+- Docker Compose on Rancher Desktop
+
+## Getting started
+
+You need Windows, [Rancher Desktop](https://rancherdesktop.io) and, for local models, [Ollama](https://ollama.com).
+
+### Quick start with Ollama
 
 ```powershell
+git clone https://github.com/nduyhaing/simple-net-agent.git
+cd simple-net-agent
 .\start.ps1 -Provider ollama
 ```
 
-Then open <http://localhost:5080> and create the administrator account. If Windows blocks the script, run it with
-`powershell -ExecutionPolicy Bypass -File .\start.ps1`.
+Then open <http://localhost:5080> and create the administrator account. There is no default password.
 
-The script creates `.env`, downloads the models, starts Rancher Desktop if needed, and builds and
-starts the containers. The default models take about 3.5 GB of disk and run without a dedicated GPU.
+The script creates `.env`, downloads the models, starts Rancher Desktop if needed, and builds and starts the
+containers. The default models take about 3.5 GB of disk and run without a dedicated GPU. If Windows blocks the
+script, run it with `powershell -ExecutionPolicy Bypass -File .\start.ps1 -Provider ollama`.
 
-### Use Azure OpenAI
+### Quick start with Azure OpenAI
 
 1. In Azure, deploy a chat model and an embedding model.
-2. Put the endpoint, key and both deployment names in `.env`.
+2. Copy `.env.example` to `.env` and fill in the endpoint, the key and both deployment names.
 3. Run `.\start.ps1 -Provider azure`.
 
-Agents and chats are kept when you switch. Documents are not searchable until you add them again,
-because each embedding model has its own index. The app marks the ones affected.
+You can switch later by running the script with the other provider. Agents and chats are kept. Documents are not
+searchable until you add them again, because each embedding model has its own index; the app marks the ones affected.
 
-### Stop it
+### What starts
+
+| Service | Address | Purpose |
+| --- | --- | --- |
+| `app` | <http://localhost:5080> | Web page and API |
+| `db` | `localhost:5433` | PostgreSQL |
+
+Both accept connections from this computer only.
+
+### Stop
 
 ```powershell
 docker compose down
 ```
 
-Your data stays in a Docker volume. `docker compose down --volumes` deletes it.
+Your data stays in Docker volumes. `docker compose down --volumes` deletes it, including all accounts and chats.
 
-### Add more models
+## Configuration
 
-An administrator can add OpenAI, Azure OpenAI, Anthropic, Google Gemini, Ollama or any other
-OpenAI-compatible service under **Models**, then pick a model for each agent. API keys are stored encrypted.
-Document search always uses the embedding model from `.env`.
+Settings live in `.env`, which Git ignores. Run `start.ps1` again after changing them.
 
-### Add tools
+| Purpose | Variables |
+| --- | --- |
+| Default provider, `ollama` or `azure` | `LLM_PROVIDER` |
+| Ollama models | `OLLAMA_CHAT_MODEL`, `OLLAMA_EMBEDDING_MODEL` |
+| Ollama on another computer | `OLLAMA_BASE_URL` |
+| Azure OpenAI | `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_CHAT_DEPLOYMENT`, `AZURE_OPENAI_EMBEDDING_DEPLOYMENT` |
+| Web search ([Brave Search](https://brave.com/search/api/) key) | `BRAVE_SEARCH_API_KEY` |
+| Limits for guests | `GUEST_REPLIES_PER_MINUTE`, `GUEST_REPLIES_PER_DAY` |
+| Ports and database password | `APP_PORT`, `DB_PORT`, `POSTGRES_PASSWORD` |
 
-- `weather` uses [Open-Meteo](https://open-meteo.com/), which is free without a key for non-commercial use only.
-- `read_web_page` reads public pages. It refuses addresses on this computer and the local network.
-- `web_search` appears once `BRAVE_SEARCH_API_KEY` is set in `.env`.
-- **MCP** (administrators only) connects tools from MCP servers over Streamable HTTP. For a server on this
-  computer, use `http://host.docker.internal:<port>/...` as the address.
+### More models
 
-Tools can send parts of a chat to other services, and a web page can try to mislead the model. Give an agent
-only the tools it needs, and connect only MCP servers you trust.
+Administrators add services under **Models** and then pick a model for each agent. **Get models** asks the service
+which ones it has. Document search always uses the embedding model from `.env`.
 
-### Add skills
+| Provider | Address |
+| --- | --- |
+| OpenAI | `https://api.openai.com` |
+| Azure OpenAI | `https://<resource>.openai.azure.com` |
+| Anthropic | `https://api.anthropic.com` |
+| Google Gemini | `https://generativelanguage.googleapis.com` |
+| Ollama | `http://host.docker.internal:11434` |
 
-A skill is a `SKILL.md` file, or a zip archive with one and other text files. It starts with a header:
+So far the app has been tested with Ollama only. The others use the same protocol but still need a test with a real key.
+
+## Accounts and access
+
+People sign in with a name and password. Administrators create the accounts, give them roles, and decide for each
+agent who can use it: everyone who signs in, only certain roles, or everybody including guests.
+
+- Chats are private to their owner. Administrators cannot open them in the app; they see ratings, comments and
+  token counts.
+- A share link shows a chat as it was when the link was made. It expires, and its owner can withdraw it.
+- Guests' chats are not stored. Behind Docker all guests look like one address, so they share one limit.
+- API keys and access tokens are stored encrypted and never sent back to the browser.
+
+## Knowledge
+
+Add PDF, Word (`.docx`) or UTF-8 text files of up to 20 MB under **Documents**, sorted into folders if you like.
+The app splits them into passages and searches those in two ways: by meaning, with vectors, and by the words they
+contain, which finds names and product codes. Scanned PDFs hold only pictures and are refused.
+
+## Tools
+
+| Tool | Notes |
+| --- | --- |
+| `current_time`, `calculate` | Work offline |
+| `weather` | Uses [Open-Meteo](https://open-meteo.com/), free without a key for non-commercial use only |
+| `read_web_page` | Public pages only; refuses this computer and the local network |
+| `web_search` | Appears once `BRAVE_SEARCH_API_KEY` is set |
+| MCP servers | Added under **MCP**, over Streamable HTTP |
+
+For an MCP server on this computer, use `http://host.docker.internal:<port>/...` as its address.
+
+Tools can send parts of a chat to other services, and a web page can try to mislead the model. Give an agent only
+the tools it needs, and connect only MCP servers you trust.
+
+## Skills
+
+A skill is a `SKILL.md` file, or a zip archive with one and other text files:
 
 ```markdown
 ---
@@ -73,17 +157,18 @@ description: Use when a customer asks for their money back.
 1. Ask for the order number.
 ```
 
-An administrator adds it under **Skills** and picks it for an agent. The agent reads the instructions when a
-request fits the description. Scripts in a skill can be read but are never run.
+Add it under **Skills** and pick it for an agent. The agent sees the description and opens the instructions when a
+request fits. Scripts in a skill can be read but are never run.
 
-## Develop
+## Development
+
+Run the tests in a container:
 
 ```powershell
 docker build --target test .
 ```
 
-This runs the tests in a container. `dotnet test` works too, unless Windows Smart App Control blocks the
-freshly built files (error `0x800711C7`).
+`dotnet test` works too, unless Windows Smart App Control blocks the freshly built files (error `0x800711C7`).
 
 To run the app outside a container, start only the database with `docker compose up -d db`, then:
 
@@ -94,23 +179,29 @@ dotnet run --project src/SimpleNetAgent
 
 | Folder in `src/SimpleNetAgent` | Contents |
 | --- | --- |
-| `Llm` | Provider settings and clients |
-| `Auth` | Accounts, sessions and access rules |
-| `Agents` | Tools, and building a runnable agent from a stored one |
-| `Knowledge` | Splitting, embedding and searching documents |
-| `Data` | PostgreSQL schema and queries |
+| `Agents` | Tools, skills, MCP, and building a runnable agent from a stored one |
 | `Api` | HTTP endpoints and reply streaming |
-| `wwwroot` | Web page (plain HTML, CSS and JavaScript) |
+| `Auth` | Accounts, sessions, limits and access rules |
+| `Data` | PostgreSQL schema and queries |
+| `Knowledge` | Reading, splitting, embedding and searching documents |
+| `Llm` | Model providers and token counting |
+| `wwwroot` | Web page |
 
-To add a tool, write a method in `Agents/ToolBox.cs` and list it in `All`.
+To add a tool, write a method and list it in the constructor of `Agents/ToolBox.cs`.
 
 ## Limits
 
-- The app only accepts connections from this computer and serves plain HTTP. Put it behind HTTPS before
-  exposing it to a network.
-- Documents can be PDF, Word (`.docx`) or UTF-8 text, up to 20 MB. Scanned PDFs contain only pictures and are refused.
-- Small local models sometimes pick the wrong tool or make mistakes. A larger model, set with
-  `OLLAMA_CHAT_MODEL` in `.env`, does better but is slower.
+- The app serves plain HTTP to this computer only. Put it behind HTTPS before opening it to a network.
+- Small local models sometimes pick the wrong tool or make mistakes. A larger one, set with `OLLAMA_CHAT_MODEL`,
+  does better but is slower.
+
+## Contributing
+
+Bug reports, ideas and pull requests are welcome.
+
+- Open an [issue](https://github.com/nduyhaing/simple-net-agent/issues) before a larger change.
+- Keep pull requests small, and add tests for new behaviour.
+- Never commit `.env` or any key.
 
 ## License
 
