@@ -1,4 +1,4 @@
-import { render } from './markdown.js';
+import { copyButton, render } from './markdown.js';
 
 const $ = id => document.getElementById(id);
 const state = { user: null, guest: false, guestChat: [], info: null, users: [], editingUserId: null, providers: [], editingProviderId: null, mcpServers: [], editingMcpId: null, skills: [], chats: [], agents: [], agentId: null, conversationId: null, editingId: null, reply: null, files: [] };
@@ -127,9 +127,12 @@ function showWelcome() {
   $('messages').replaceChildren(element('p', `Start a chat with ${agent?.name ?? 'an agent'}.`, { className: 'welcome' }));
 }
 
-/** Good or bad, below an answer. Clicking the same verdict again takes it back. */
-function addRating(message) {
+/** Copy, and for saved answers good or bad, below an answer. Clicking the same verdict again takes it back. */
+function addActions(message) {
   const row = element('div', '', { className: 'rating' });
+  row.append(copyButton(() => message.content));
+  $('messages').append(row);
+  if (!message.id) return; // Guests' answers are not stored, so they cannot be rated.
   let current = message.rating;
   const buttons = [[1, 'Good'], [-1, 'Bad']].map(([value, label]) => {
     const button = element('button', label, { type: 'button', title: `${label} answer` });
@@ -146,7 +149,6 @@ function addRating(message) {
   const show = () => buttons.forEach(([value, button]) => button.setAttribute('aria-pressed', current === value));
   show();
   row.append(...buttons.map(([, button]) => button));
-  $('messages').append(row);
 }
 
 async function openChat(id) {
@@ -161,7 +163,7 @@ async function openChat(id) {
       if (m.thoughts) addThoughts(m.thoughts);
       addMessage(m.role, m.content);
       addFiles(m.attachments);
-      if (m.role === 'assistant') addRating(m);
+      if (m.role === 'assistant') addActions(m);
     });
   } else showWelcome();
   markCurrentChat();
@@ -260,7 +262,7 @@ async function send() {
         finished = true;
         if (state.guest) state.guestChat = [...history, { role: 'assistant', content: answerText.slice(0, 4000) }];
         state.conversationId = data.conversationId ?? null;
-        if (data.messageId) addRating({ id: data.messageId, rating: 0 });
+        addActions({ id: data.messageId, rating: 0, content: answerText });
       }
     }
     if (!finished && !reply.signal.aborted) throw new Error('The connection closed before the reply was complete.');

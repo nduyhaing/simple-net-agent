@@ -98,6 +98,9 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .message h3, .message h4, .message h5, .message h6 { margin: 16px 0 6px; font-size: 15px; }
 .message ul, .message ol { padding-left: 24px; }
 .message pre { overflow-x: auto; padding: 10px 12px; background: var(--panel); border-radius: 6px; white-space: pre; }
+.code { position: relative; margin: 1em 0; }
+.code pre { margin: 0; padding-right: 72px; }
+.code .copy { position: absolute; top: 6px; right: 6px; padding: 2px 8px; font-size: 13px; }
 .message code { font-family: Consolas, ui-monospace, monospace; font-size: 13px; }
 .message a { color: var(--accent); }
 .message table { display: block; overflow-x: auto; }

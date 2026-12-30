@@ -7,6 +7,21 @@ const make = (tag, ...children) => {
   return node;
 };
 
+/** A button that copies text and says so. `read` is asked on every click, as the text may still grow. */
+export function copyButton(read) {
+  const button = make('button', 'Copy');
+  button.type = 'button';
+  button.className = 'copy';
+  button.onclick = async () => {
+    let done = true;
+    try { await navigator.clipboard.writeText(read()); }
+    catch { done = false; } // Browsers offer the clipboard only on localhost and over HTTPS.
+    button.textContent = done ? 'Copied' : 'Copying is blocked here';
+    setTimeout(() => { button.textContent = 'Copy'; }, 1500);
+  };
+  return button;
+}
+
 const INLINE = /`([^`]+)`|\*\*(.+?)\*\*|\*([^\s*](?:[^*]*[^\s*])?)\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>()]*[^\s<>().,;:!?'"*])/;
 
 function inline(text) {
@@ -48,7 +63,9 @@ export function render(text) {
       const code = [];
       for (at++; at < lines.length && !/^\s*```\s*$/.test(lines[at]); at++) code.push(lines[at]);
       at++;
-      blocks.push(make('pre', make('code', code.join('\n'))));
+      const block = make('div', copyButton(() => code.join('\n')), make('pre', make('code', code.join('\n'))));
+      block.className = 'code';
+      blocks.push(block);
       continue;
     }
     const heading = /^(#{1,6})\s+(.*)$/.exec(line);
