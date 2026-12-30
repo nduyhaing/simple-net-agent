@@ -71,3 +71,7 @@ To add a tool, write a method in `Agents/ToolBox.cs` and list it in `All`.
 - Documents must be plain text, such as `.txt`, `.md` or `.csv`. PDF and Word files are not read.
 - Small local models sometimes pick the wrong tool or make mistakes. A larger model, set with
   `OLLAMA_CHAT_MODEL` in `.env`, does better but is slower.
+
+## License
+
+[MIT](LICENSE)
