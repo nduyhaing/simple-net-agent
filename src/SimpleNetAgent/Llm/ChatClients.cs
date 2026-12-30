@@ -18,10 +18,10 @@ public sealed class ChatClients(Store store, LlmConnection fallback, IDataProtec
     public async Task<IChatClient> ForAgentAsync(AgentRecord agent, UsageMeter meter, CancellationToken ct)
     {
         if (agent.ProviderId is not { } id)
-            return Build(Connect(fallback.Endpoint, fallback.ApiKey), fallback.ChatModel, fallback.Provider == "ollama", agent.Temperature, meter);
+            return Build(Connect(fallback.Endpoint, fallback.ApiKey), fallback.ChatModel, fallback.Provider == "ollama", agent, meter);
 
         var provider = await store.FindProviderAsync(id, ct) ?? throw new InvalidOperationException($"Provider {id} no longer exists.");
-        return Build(Connect(provider), agent.Model ?? provider.Models[0], provider.Kind == "ollama", agent.Temperature, meter);
+        return Build(Connect(provider), agent.Model ?? provider.Models[0], provider.Kind == "ollama", agent, meter);
     }
 
     public async Task<string[]> ListModelsAsync(ProviderRecord provider, CancellationToken ct)
@@ -45,11 +45,12 @@ public sealed class ChatClients(Store store, LlmConnection fallback, IDataProtec
             NetworkTimeout = TimeSpan.FromMinutes(5), // A CPU-only model can take minutes to load and answer.
         });
 
-    private static IChatClient Build(OpenAIClient client, string model, bool isOllama, float? temperature, UsageMeter meter) =>
-        meter.Watch(client.GetChatClient(model).AsIChatClient(), model).AsBuilder().ConfigureOptions(options =>
+    private static IChatClient Build(OpenAIClient client, string model, bool isOllama, AgentRecord agent, UsageMeter meter) =>
+        meter.Watch(new ReasoningReader(client.GetChatClient(model).AsIChatClient()), model).AsBuilder().ConfigureOptions(options =>
         {
-            options.Temperature = temperature;
-            // Small local models spend most of their time "thinking"; skip that so replies stay usable.
-            if (isOllama) options.Reasoning = new() { Effort = ReasoningEffort.None };
+            options.Temperature = agent.Temperature;
+            if (agent.Thinking) options.Reasoning = new() { Effort = ReasoningEffort.Medium };
+            // Models in Ollama think unless told not to. Other services refuse the setting for models that cannot think.
+            else if (isOllama) options.Reasoning = new() { Effort = ReasoningEffort.None };
         }).Build();
 }

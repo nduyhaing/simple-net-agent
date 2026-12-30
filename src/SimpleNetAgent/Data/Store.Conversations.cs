@@ -3,7 +3,7 @@ using Npgsql;
 namespace SimpleNetAgent.Data;
 
 /// <param name="Rating">1 for good, -1 for bad, 0 when not rated.</param>
-public sealed record MessageRecord(long Id, string Role, string Content, DateTime CreatedAt, int Rating, string Comment);
+public sealed record MessageRecord(long Id, string Role, string Content, DateTime CreatedAt, int Rating, string Comment, string Thoughts);
 
 public sealed record SearchHit(Guid ConversationId, Guid AgentId, string Title, string Excerpt, DateTime UpdatedAt);
 
@@ -19,6 +19,7 @@ public sealed partial class Store
         ALTER TABLE messages ADD COLUMN IF NOT EXISTS rating smallint NOT NULL DEFAULT 0;
         ALTER TABLE messages ADD COLUMN IF NOT EXISTS comment text NOT NULL DEFAULT '';
         ALTER TABLE messages ADD COLUMN IF NOT EXISTS rated_at timestamptz;
+        ALTER TABLE messages ADD COLUMN IF NOT EXISTS thoughts text NOT NULL DEFAULT '';
         CREATE TABLE IF NOT EXISTS shares (
             id uuid PRIMARY KEY,
             token_hash bytea NOT NULL UNIQUE,
@@ -53,8 +54,8 @@ public sealed partial class Store
     public async Task<List<MessageRecord>> ListMessagesAsync(Guid conversationId, int limit, CancellationToken ct)
     {
         var rows = await QueryAsync(
-            "SELECT id, role, content, created_at, rating, comment FROM messages WHERE conversation_id = $1 ORDER BY id DESC LIMIT $2",
-            r => new MessageRecord(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetDateTime(3), r.GetInt16(4), r.GetString(5)), ct, conversationId, limit);
+            "SELECT id, role, content, created_at, rating, comment, thoughts FROM messages WHERE conversation_id = $1 ORDER BY id DESC LIMIT $2",
+            r => new MessageRecord(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetDateTime(3), r.GetInt16(4), r.GetString(5), r.GetString(6)), ct, conversationId, limit);
         rows.Reverse();
         return rows;
     }
@@ -63,16 +64,16 @@ public sealed partial class Store
     /// Saves a question together with its answer, so a failed reply never leaves half a turn behind.
     /// Returns the id of the answer, or null when the conversation was deleted meanwhile.
     /// </summary>
-    public async Task<long?> AddTurnAsync(Guid conversationId, string question, string answer, CancellationToken ct)
+    public async Task<long?> AddTurnAsync(Guid conversationId, string question, string answer, string thoughts, CancellationToken ct)
     {
         var ids = await QueryAsync("""
             WITH touched AS (UPDATE conversations SET updated_at = now() WHERE id = $1 RETURNING id)
-            INSERT INTO messages (conversation_id, role, content)
-            SELECT touched.id, turn.role, turn.content
-            FROM touched, (VALUES (1, 'user', $2), (2, 'assistant', $3)) AS turn (n, role, content)
+            INSERT INTO messages (conversation_id, role, content, thoughts)
+            SELECT touched.id, turn.role, turn.content, turn.thoughts
+            FROM touched, (VALUES (1, 'user', $2, ''), (2, 'assistant', $3, $4)) AS turn (n, role, content, thoughts)
             ORDER BY turn.n
             RETURNING id
-            """, r => r.GetInt64(0), ct, conversationId, question, answer);
+            """, r => r.GetInt64(0), ct, conversationId, question, answer, thoughts);
         return ids.Count == 0 ? null : ids.Max();
     }
 

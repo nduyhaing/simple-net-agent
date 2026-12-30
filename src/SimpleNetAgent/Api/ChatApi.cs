@@ -9,7 +9,7 @@ using SimpleNetAgent.Llm;
 namespace SimpleNetAgent.Api;
 
 /// <summary>
-/// Streams replies as server-sent events: <c>warning</c>, <c>tool</c> and <c>text</c> as they happen,
+/// Streams replies as server-sent events: <c>warning</c>, <c>tool</c>, <c>thought</c> and <c>text</c> as they happen,
 /// then <c>done</c> or <c>error</c>.
 /// </summary>
 public static class ChatApi
@@ -54,11 +54,11 @@ public static class ChatApi
         var history = input.ConversationId is null ? [] : await store.ListMessagesAsync(conversationId, HistoryLimit, ct);
         List<ChatMessage> messages = [.. history.Select(m => new ChatMessage(new ChatRole(m.Role), m.Content)), new(ChatRole.User, question)];
 
-        return await ReplyAsync(agent, user, messages, http, services, async answer =>
+        return await ReplyAsync(agent, user, messages, http, services, async (answer, thoughts) =>
         {
             if (input.ConversationId is null)
                 await store.CreateConversationAsync(conversationId, agent.Id, user.Id, ChatTitles.FromQuestion(question), ct);
-            var messageId = await store.AddTurnAsync(conversationId, question, answer, ct);
+            var messageId = await store.AddTurnAsync(conversationId, question, answer, thoughts, ct);
             return new { conversationId, messageId };
         }, ct);
     }
@@ -102,11 +102,11 @@ public static class ChatApi
             return Results.NotFound();
 
         return await ReplyAsync(agent, CurrentUser.Guest, [.. messages.Select(m => new ChatMessage(new ChatRole(m.Role!), m.Content))],
-            http, services, _ => Task.FromResult<object>(new { }), ct);
+            http, services, (_, _) => Task.FromResult<object>(new { }), ct);
     }
 
     private static async Task<IResult> ReplyAsync(AgentRecord agent, CurrentUser user, List<ChatMessage> messages, HttpContext http,
-        Services services, Func<string, Task<object>> save, CancellationToken ct)
+        Services services, Func<string, string, Task<object>> save, CancellationToken ct)
     {
         http.Response.ContentType = "text/event-stream";
         http.Response.Headers.CacheControl = "no-cache";
@@ -120,10 +120,16 @@ public static class ChatApi
                 await SendAsync("warning", new { message });
 
             var answer = new StringBuilder();
+            var thoughts = new StringBuilder();
             await foreach (var update in runnable.Agent.RunStreamingAsync(messages, cancellationToken: ct))
             {
                 foreach (var call in update.Contents.OfType<FunctionCallContent>())
                     await SendAsync("tool", new { call.Name });
+                foreach (var thought in update.Contents.OfType<TextReasoningContent>().Where(t => t.Text.Length > 0))
+                {
+                    thoughts.Append(thought.Text);
+                    await SendAsync("thought", new { thought.Text });
+                }
                 if (update.Text.Length > 0)
                 {
                     answer.Append(update.Text);
@@ -134,7 +140,7 @@ public static class ChatApi
             if (answer.Length == 0)
                 await SendAsync("error", new { message = "The model returned an empty reply. Please try again." });
             else
-                await SendAsync("done", await save(answer.ToString()));
+                await SendAsync("done", await save(answer.ToString(), thoughts.ToString()));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

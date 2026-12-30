@@ -44,6 +44,7 @@ public sealed partial class Store(NpgsqlDataSource db)
         ALTER TABLE documents ADD COLUMN IF NOT EXISTS folder text NOT NULL DEFAULT '';
         -- "simple" splits words without grammar rules, so it works the same for every language.
         ALTER TABLE chunks ADD COLUMN IF NOT EXISTS words tsvector GENERATED ALWAYS AS (to_tsvector('simple', content)) STORED;
+        ALTER TABLE agents ADD COLUMN IF NOT EXISTS thinking boolean NOT NULL DEFAULT false;
         CREATE TABLE IF NOT EXISTS document_files (
             document_id uuid PRIMARY KEY REFERENCES documents ON DELETE CASCADE,
             content bytea NOT NULL);
@@ -69,7 +70,7 @@ public sealed partial class Store(NpgsqlDataSource db)
 
     // ---- Agents ----
 
-    private const string AgentColumns = "id, name, description, instructions, tools, helpers, access, roles, provider_id, model, temperature, mcp_servers, skills";
+    private const string AgentColumns = "id, name, description, instructions, tools, helpers, access, roles, provider_id, model, temperature, mcp_servers, skills, thinking";
 
     public Task<List<AgentRecord>> ListAgentsAsync(CancellationToken ct) =>
         QueryAsync($"SELECT {AgentColumns} FROM agents ORDER BY created_at, id", ReadAgent, ct);
@@ -78,12 +79,12 @@ public sealed partial class Store(NpgsqlDataSource db)
         (await QueryAsync($"SELECT {AgentColumns} FROM agents WHERE id = $1", ReadAgent, ct, id)).FirstOrDefault();
 
     public Task SaveAgentAsync(AgentRecord a, CancellationToken ct) => ExecuteAsync("""
-        INSERT INTO agents (id, name, description, instructions, tools, helpers, access, roles, provider_id, model, temperature, mcp_servers, skills)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+        INSERT INTO agents (id, name, description, instructions, tools, helpers, access, roles, provider_id, model, temperature, mcp_servers, skills, thinking)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
         ON CONFLICT (id) DO UPDATE SET name = $2, description = $3, instructions = $4, tools = $5, helpers = $6, access = $7, roles = $8,
-            provider_id = $9, model = $10, temperature = $11, mcp_servers = $12, skills = $13
+            provider_id = $9, model = $10, temperature = $11, mcp_servers = $12, skills = $13, thinking = $14
         """, ct, a.Id, a.Name, a.Description, a.Instructions, a.Tools, a.Helpers, a.Access, a.Roles, a.ProviderId, a.Model, a.Temperature,
-        a.McpServers ?? [], a.Skills ?? []);
+        a.McpServers ?? [], a.Skills ?? [], a.Thinking);
 
     public async Task<bool> DeleteAgentAsync(Guid id, CancellationToken ct) =>
         await ExecuteAsync("DELETE FROM agents WHERE id = $1", ct, id) > 0;
@@ -170,7 +171,7 @@ public sealed partial class Store(NpgsqlDataSource db)
 
     private static AgentRecord ReadAgent(NpgsqlDataReader r) =>
         new(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetFieldValue<string[]>(4), r.GetFieldValue<Guid[]>(5), r.GetString(6), r.GetFieldValue<string[]>(7),
-            r.IsDBNull(8) ? null : r.GetGuid(8), r.IsDBNull(9) ? null : r.GetString(9), r.IsDBNull(10) ? null : r.GetFloat(10), r.GetFieldValue<Guid[]>(11), r.GetFieldValue<Guid[]>(12));
+            r.IsDBNull(8) ? null : r.GetGuid(8), r.IsDBNull(9) ? null : r.GetString(9), r.IsDBNull(10) ? null : r.GetFloat(10), r.GetFieldValue<Guid[]>(11), r.GetFieldValue<Guid[]>(12), r.GetBoolean(13));
 
     private static NpgsqlCommand Command(string sql, object?[] args)
     {

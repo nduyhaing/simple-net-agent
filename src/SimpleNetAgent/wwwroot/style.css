@@ -106,6 +106,9 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .rating button { padding: 2px 8px; border-color: transparent; background: none; font-size: 13px; color: var(--muted); }
 .rating button[aria-pressed=true] { border-color: var(--accent); color: var(--text); }
 .activity { font-size: 13px; color: var(--muted); }
+.thoughts { margin-bottom: 12px; font-size: 13px; color: var(--muted); }
+.thoughts summary { cursor: pointer; }
+.thoughts div { margin-top: 6px; padding-left: 12px; border-left: 2px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; }
 .welcome { color: var(--muted); }
 
 #notice { margin: 0; padding: 8px max(24px, calc(50% - 380px)); color: var(--danger); }

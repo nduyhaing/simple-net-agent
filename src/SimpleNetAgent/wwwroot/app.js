@@ -74,6 +74,15 @@ function addMessage(role, text) {
   return node;
 }
 
+/** What the model thought before it answered, folded away. Returns the element that holds the text. */
+function addThoughts(text) {
+  const node = element('details', '', { className: 'thoughts' });
+  const body = element('div', text);
+  node.append(element('summary', 'Thoughts'), body);
+  $('messages').append(node);
+  return body;
+}
+
 function showWelcome() {
   const agent = state.agents.find(a => a.id === state.agentId);
   $('messages').replaceChildren(element('p', `Start a chat with ${agent?.name ?? 'an agent'}.`, { className: 'welcome' }));
@@ -110,6 +119,7 @@ async function openChat(id) {
   if (messages.length) {
     $('messages').replaceChildren();
     messages.forEach(m => {
+      if (m.thoughts) addThoughts(m.thoughts);
       addMessage(m.role, m.content);
       if (m.role === 'assistant') addRating(m);
     });
@@ -156,6 +166,7 @@ async function send() {
   const activity = addMessage('activity', 'Thinking…');
   const isNew = !state.guest && !state.conversationId;
   let answer = null;
+  let thoughts = null;
   let answerText = '';
   let finished = false;
 
@@ -178,8 +189,18 @@ async function send() {
       if (reply.signal.aborted) break;
       if (type === 'tool') {
         tools.push(data.name);
+        if (!activity.isConnected) answer ? answer.before(activity) : $('messages').append(activity);
         activity.textContent = `Used ${tools.join(', ')}`;
+      } else if (type === 'thought') {
+        if (!tools.length) activity.remove();
+        if (!thoughts) {
+          thoughts = addThoughts('');
+          thoughts.parentElement.open = true;
+        }
+        thoughts.append(data.text);
+        thoughts.parentElement.scrollIntoView({ block: 'end' });
       } else if (type === 'text') {
+        if (thoughts && !answer) thoughts.parentElement.open = false;
         if (!tools.length) activity.remove();
         answer ??= addMessage('assistant', '');
         answerText += data.text;
@@ -406,6 +427,7 @@ async function editAgent(agent) {
     ...models.map(m => element('option', m.label, { value: m.value })));
   form.elements.model.value = agent?.providerId ? JSON.stringify([agent.providerId, agent.model]) : '';
   form.elements.temperature.value = agent?.temperature ?? '';
+  form.elements.thinking.checked = agent?.thinking ?? false;
   form.elements.access.value = agent?.access ?? 'members';
   form.elements.roles.value = agent?.roles.join(', ') ?? '';
   form.querySelector('.error').hidden = true;
@@ -426,6 +448,7 @@ async function saveAgent(data) {
     providerId,
     model,
     temperature: data.get('temperature') === '' ? null : Number(data.get('temperature')),
+    thinking: data.has('thinking'),
     access: data.get('access'),
     roles: splitRoles(data.get('roles')),
   });

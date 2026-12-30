@@ -174,7 +174,7 @@ public static class AgentApi
 
         var agent = new AgentRecord(id, input.Name.Trim(), input.Description?.Trim() ?? "", input.Instructions?.Trim() ?? "",
             [.. tools.Distinct()], [.. (input.Helpers ?? []).Where(h => h != id).Distinct()], access, AccountApi.CleanRoles(input.Roles),
-            provider?.Id, provider is null ? null : input.Model, input.Temperature, mcpServers, skills);
+            provider?.Id, provider is null ? null : input.Model, input.Temperature, mcpServers, skills, input.Thinking ?? false);
         await store.SaveAgentAsync(agent, ct);
         return Results.Ok(agent);
     }
