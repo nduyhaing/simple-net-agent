@@ -41,6 +41,9 @@ public sealed partial class Store(NpgsqlDataSource db)
             content text NOT NULL,
             embedding vector NOT NULL,
             PRIMARY KEY (document_id, position));
+        ALTER TABLE documents ADD COLUMN IF NOT EXISTS folder text NOT NULL DEFAULT '';
+        -- "simple" splits words without grammar rules, so it works the same for every language.
+        ALTER TABLE chunks ADD COLUMN IF NOT EXISTS words tsvector GENERATED ALWAYS AS (to_tsvector('simple', content)) STORED;
         """;
 
     public async Task InitializeAsync(CancellationToken ct = default)
@@ -117,19 +120,19 @@ public sealed partial class Store(NpgsqlDataSource db)
 
     public Task<List<DocumentRecord>> ListDocumentsAsync(Guid agentId, string embeddingModel, CancellationToken ct) =>
         QueryAsync("""
-            SELECT d.id, d.name, (SELECT count(*)::int FROM chunks c WHERE c.document_id = d.id), d.embedding_model = $2, d.created_at
-            FROM documents d WHERE d.agent_id = $1 ORDER BY d.created_at DESC
+            SELECT d.id, d.folder, d.name, (SELECT count(*)::int FROM chunks c WHERE c.document_id = d.id), d.embedding_model = $2, d.created_at
+            FROM documents d WHERE d.agent_id = $1 ORDER BY lower(d.folder), d.created_at DESC
             """,
-            r => new DocumentRecord(r.GetGuid(0), r.GetString(1), r.GetInt32(2), r.GetBoolean(3), r.GetDateTime(4)),
+            r => new DocumentRecord(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetInt32(3), r.GetBoolean(4), r.GetDateTime(5)),
             ct, agentId, embeddingModel);
 
-    public async Task AddDocumentAsync(Guid id, Guid agentId, string name, string embeddingModel,
+    public async Task AddDocumentAsync(Guid id, Guid agentId, string folder, string name, string embeddingModel,
         IReadOnlyList<(string Text, ReadOnlyMemory<float> Vector)> chunks, CancellationToken ct)
     {
         await using var connection = await db.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
-        await using (var insert = Command("INSERT INTO documents (id, agent_id, name, embedding_model) VALUES ($1, $2, $3, $4)",
-            [id, agentId, name, embeddingModel]))
+        await using (var insert = Command("INSERT INTO documents (id, agent_id, folder, name, embedding_model) VALUES ($1, $2, $3, $4, $5)",
+            [id, agentId, folder, name, embeddingModel]))
         {
             insert.Connection = connection;
             await insert.ExecuteNonQueryAsync(ct);
@@ -144,20 +147,39 @@ public sealed partial class Store(NpgsqlDataSource db)
         await transaction.CommitAsync(ct);
     }
 
+    public async Task<bool> MoveDocumentAsync(Guid agentId, Guid id, string folder, CancellationToken ct) =>
+        await ExecuteAsync("UPDATE documents SET folder = $3 WHERE id = $1 AND agent_id = $2", ct, id, agentId, folder) > 0;
+
     public async Task<bool> DeleteDocumentAsync(Guid agentId, Guid id, CancellationToken ct) =>
         await ExecuteAsync("DELETE FROM documents WHERE id = $1 AND agent_id = $2", ct, id, agentId) > 0;
 
-    public Task<List<Passage>> SearchAsync(Guid agentId, string embeddingModel, ReadOnlyMemory<float> query, int limit, CancellationToken ct) =>
+    /// <summary>
+    /// Ranks passages by meaning (vectors) and by shared words (names, codes), then adds up 1 / (60 + rank) from
+    /// both lists. Working with ranks avoids having to compare two unrelated kinds of score.
+    /// </summary>
+    public Task<List<Passage>> SearchAsync(Guid agentId, string embeddingModel, string query, ReadOnlyMemory<float> vector, int limit, CancellationToken ct) =>
         // MATERIALIZED keeps vectors from other models (and of other sizes) away from the distance operator.
         QueryAsync("""
             WITH candidates AS MATERIALIZED (
-                SELECT d.name, c.content, c.embedding
+                SELECT CASE d.folder WHEN '' THEN d.name ELSE d.folder || '/' || d.name END AS name,
+                       c.document_id, c.position, c.content, c.embedding, c.words
                 FROM chunks c JOIN documents d ON d.id = c.document_id
-                WHERE d.agent_id = $1 AND d.embedding_model = $2)
-            SELECT name, content, 1 - (embedding <=> $3::text::vector) AS score
-            FROM candidates ORDER BY score DESC LIMIT $4
+                WHERE d.agent_id = $1 AND d.embedding_model = $2),
+            wanted AS (SELECT replace(plainto_tsquery('simple', $4)::text, ' & ', ' | ')::tsquery AS any_word),
+            by_meaning AS (
+                SELECT document_id, position, row_number() OVER (ORDER BY embedding <=> $3::text::vector) AS place
+                FROM candidates ORDER BY place LIMIT 30),
+            by_words AS (
+                SELECT document_id, position, row_number() OVER (ORDER BY ts_rank(words, any_word) DESC) AS place
+                FROM candidates, wanted WHERE words @@ any_word ORDER BY place LIMIT 30),
+            ranked AS (
+                SELECT document_id, position,
+                       (coalesce(1.0 / (60 + m.place), 0) + coalesce(1.0 / (60 + w.place), 0))::float8 AS score
+                FROM by_meaning m FULL JOIN by_words w USING (document_id, position))
+            SELECT name, content, score
+            FROM ranked JOIN candidates USING (document_id, position) ORDER BY score DESC LIMIT $5
             """,
-            r => new Passage(r.GetString(0), r.GetString(1), r.GetDouble(2)), ct, agentId, embeddingModel, ToLiteral(query), limit);
+            r => new Passage(r.GetString(0), r.GetString(1), r.GetDouble(2)), ct, agentId, embeddingModel, ToLiteral(vector), query, limit);
 
     // ---- Plumbing ----
 

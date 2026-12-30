@@ -35,8 +35,10 @@
     <div data-admin>
     <h2>Documents</h2>
     <ul id="documents"></ul>
-    <label class="button" for="upload">Add text files</label>
-    <input id="upload" type="file" multiple accept=".txt,.md,.csv,.json,.html,.xml,.log">
+    <label>Folder for new files <input id="folder" maxlength="200" placeholder="Optional" list="folders"></label>
+    <datalist id="folders"></datalist>
+    <label class="button" for="upload">Add files</label>
+    <input id="upload" type="file" multiple accept=".pdf,.docx,.txt,.md,.csv,.json,.html,.xml,.log">
     </div>
 
     <h2 id="me"></h2>

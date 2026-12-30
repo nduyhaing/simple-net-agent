@@ -5,7 +5,7 @@ a local model (Ollama) or Azure OpenAI.
 
 - Create agents with their own instructions and tools
 - Give an agent tools: weather, web pages, web search and any MCP server
-- Give an agent text documents to answer from
+- Give an agent PDF, Word and text documents to answer from, sorted into folders
 - Let one agent ask others for help
 - Chat with streaming replies and saved history
 - Sign in with your own account, and choose by role who can use which agent
@@ -91,7 +91,7 @@ To add a tool, write a method in `Agents/ToolBox.cs` and list it in `All`.
 
 - The app only accepts connections from this computer and serves plain HTTP. Put it behind HTTPS before
   exposing it to a network.
-- Documents must be plain text, such as `.txt`, `.md` or `.csv`. PDF and Word files are not read.
+- Documents can be PDF, Word (`.docx`) or UTF-8 text, up to 20 MB. Scanned PDFs contain only pictures and are refused.
 - Small local models sometimes pick the wrong tool or make mistakes. A larger model, set with
   `OLLAMA_CHAT_MODEL` in `.env`, does better but is slower.
 

@@ -187,10 +187,22 @@ async function loadDocuments() {
   if (!state.user.isAdmin) return;
   const agentId = state.agentId;
   const documents = await api(`/api/agents/${agentId}/documents`);
-  fillList($('documents'), documents, 'No documents yet', doc => {
+  const folders = [...new Set(documents.map(d => d.folder))];
+  $('folders').replaceChildren(...folders.filter(Boolean).map(f => element('option', '', { value: f })));
+  // The list comes sorted by folder; a heading goes before the first document of each.
+  const rows = folders.flatMap(folder => [...(folder ? [{ folder }] : []), ...documents.filter(d => d.folder === folder)]);
+  fillList($('documents'), rows, 'No documents yet', doc => {
+    if (!doc.id) return element('li', doc.folder, { className: 'folder' });
     const row = element('li', '');
-    const label = element('span', doc.searchable ? doc.name : `${doc.name} (add again)`, {
-      title: doc.searchable ? `${doc.name}, ${doc.chunks} passages` : 'Indexed with a different embedding model. Add the file again to search it.',
+    const label = element('button', doc.searchable ? doc.name : `${doc.name} (add again)`, {
+      type: 'button',
+      onclick: guard(async () => {
+        const folder = prompt(`Move "${doc.name}" to which folder? Leave empty for none.`, doc.folder);
+        if (folder === null) return;
+        await api(`/api/agents/${agentId}/documents/${doc.id}/folder`, 'PUT', { folder });
+        await loadDocuments();
+      }),
+      title: doc.searchable ? `${doc.name}, ${doc.chunks} passages. Click to move it.` : 'Indexed with a different embedding model. Add the file again to search it.',
       className: doc.searchable ? '' : 'stale',
     });
     row.append(label, removeButton(`Delete document ${doc.name}`, async () => {
@@ -210,12 +222,22 @@ async function upload() {
   try {
     for (const file of files) {
       label.textContent = `Indexing ${file.name}…`;
-      await api(`/api/agents/${agentId}/documents`, 'POST', { name: file.name, text: await file.text() });
+      const response = await fetch(`/api/agents/${agentId}/documents`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'X-File-Name': encodeURIComponent(file.name),
+          'X-Folder': encodeURIComponent($('folder').value),
+        },
+        body: file,
+      });
+      if (response.status === 401) return signedOut();
+      if (!response.ok) throw new Error(`${file.name}: ${await problem(response)}`);
     }
   } finally {
     $('upload').value = '';
     $('upload').disabled = false;
-    label.textContent = 'Add text files';
+    label.textContent = 'Add files';
     await loadDocuments();
   }
 }

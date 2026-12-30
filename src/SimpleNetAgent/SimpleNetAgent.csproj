@@ -9,6 +9,7 @@
     <PackageReference Include="Microsoft.Agents.AI.OpenAI" Version="1.28.0" />
     <PackageReference Include="ModelContextProtocol.Core" Version="2.5.0" />
     <PackageReference Include="Npgsql" Version="10.0.3" />
+    <PackageReference Include="PdfPig" Version="0.1.16" />
     <InternalsVisibleTo Include="SimpleNetAgent.Tests" />
   </ItemGroup>
 </Project>

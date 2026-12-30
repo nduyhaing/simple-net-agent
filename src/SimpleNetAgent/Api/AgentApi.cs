@@ -8,9 +8,9 @@ namespace SimpleNetAgent.Api;
 
 public static class AgentApi
 {
-    private const int MaxDocumentCharacters = 1_000_000;
+    private const int MaxDocumentBytes = 20_000_000;
 
-    public sealed record DocumentInput(string? Name, string? Text);
+    public sealed record FolderInput(string? Folder);
 
     public static void MapAgentApi(this IEndpointRouteBuilder app)
     {
@@ -50,19 +50,36 @@ public static class AgentApi
         agents.MapGet("/{id:guid}/documents", (Guid id, Store store, LlmConnection llm, CancellationToken ct) =>
             store.ListDocumentsAsync(id, llm.EmbeddingModel, ct));
 
-        // Documents arrive as JSON text (the browser reads the file), which keeps this to plain-text formats.
-        agents.MapPost("/{id:guid}/documents", async (Guid id, DocumentInput input, Store store, KnowledgeBase knowledge, CancellationToken ct) =>
+        // The file is the request body and its name a header. Other websites cannot send such a request with
+        // the user's cookie, which they could with a normal form upload.
+        agents.MapPost("/{id:guid}/documents", async (Guid id, HttpRequest request, Store store, KnowledgeBase knowledge, CancellationToken ct) =>
         {
-            if (string.IsNullOrWhiteSpace(input.Name) || string.IsNullOrWhiteSpace(input.Text))
-                return Results.Problem("A document needs a name and some text.", statusCode: 400);
-            if (input.Text.Length > MaxDocumentCharacters)
-                return Results.Problem($"A document can have at most {MaxDocumentCharacters:N0} characters.", statusCode: 400);
-            if (input.Text.Contains('\0'))
-                return Results.Problem("This is not a plain text file.", statusCode: 400);
+            var name = Uri.UnescapeDataString(request.Headers["X-File-Name"].ToString()).Trim();
+            if (name.Length is 0 or > 200)
+                return Results.Problem("A document needs a name of at most 200 characters.", statusCode: 400);
+            if (CleanFolder(Uri.UnescapeDataString(request.Headers["X-Folder"].ToString())) is not { } folder)
+                return FolderTooLong();
+            if (request.ContentLength is null or > MaxDocumentBytes)
+                return Results.Problem($"A file can have at most {MaxDocumentBytes / 1_000_000} MB.", statusCode: 413);
             if (await store.FindAgentAsync(id, ct) is null)
                 return Results.NotFound();
-            return Results.Ok(new { Id = await knowledge.AddAsync(id, input.Name.Trim(), input.Text, ct) });
+
+            using var file = new MemoryStream();
+            await request.Body.CopyToAsync(file, ct);
+            try
+            {
+                var text = await Task.Run(() => DocumentReader.Read(name, file.ToArray()), ct);
+                return Results.Ok(new { Id = await knowledge.AddAsync(id, folder, name, text, ct) });
+            }
+            catch (FormatException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: 400);
+            }
         });
+
+        agents.MapPut("/{id:guid}/documents/{documentId:guid}/folder", async (Guid id, Guid documentId, FolderInput input, Store store, CancellationToken ct) =>
+            CleanFolder(input.Folder) is not { } folder ? FolderTooLong()
+            : await store.MoveDocumentAsync(id, documentId, folder, ct) ? Results.NoContent() : Results.NotFound());
 
         agents.MapDelete("/{id:guid}/documents/{documentId:guid}", async (Guid id, Guid documentId, Store store, CancellationToken ct) =>
             await store.DeleteDocumentAsync(id, documentId, ct) ? Results.NoContent() : Results.NotFound());
@@ -77,6 +94,15 @@ public static class AgentApi
         conversations.MapDelete("/{id:guid}", async (Guid id, CurrentUser user, Store store, CancellationToken ct) =>
             await store.FindConversationAsync(id, ct) is { } c && c.OwnerId == user.Id && await store.DeleteConversationAsync(id, ct) ? Results.NoContent() : Results.NotFound());
     }
+
+    /// <summary>Tidies "a / b/" to "a/b". Returns null when it is too long.</summary>
+    internal static string? CleanFolder(string? folder)
+    {
+        var clean = string.Join('/', (folder ?? "").Split('/', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
+        return clean.Length <= 200 ? clean : null;
+    }
+
+    private static IResult FolderTooLong() => Results.Problem("A folder name can have at most 200 characters.", statusCode: 400);
 
     private static async Task<IResult> SaveAsync(Guid id, AgentInput input, Store store, ToolBox toolBox, CancellationToken ct)
     {
