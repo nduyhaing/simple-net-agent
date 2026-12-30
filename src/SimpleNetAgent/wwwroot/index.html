@@ -80,7 +80,10 @@
     </div>
     <div id="messages" aria-live="polite"></div>
     <p id="notice" role="alert" hidden></p>
+    <ul id="attached" aria-label="Attached files" hidden></ul>
     <form id="composer">
+      <button id="attach" type="button" data-member>Attach</button>
+      <input id="attach-files" type="file" multiple hidden accept=".pdf,.docx,.txt,.md,.csv,.json,.html,.xml,.log,.png,.jpg,.jpeg,.webp,.gif">
       <textarea id="input" rows="2" placeholder="Ask something. Enter sends, Shift+Enter adds a line." aria-label="Message"></textarea>
       <button id="send" class="primary">Send</button>
     </form>

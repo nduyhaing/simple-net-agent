@@ -20,6 +20,7 @@ services:
       Llm__Ollama__BaseUrl: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       Llm__Ollama__ChatModel: ${OLLAMA_CHAT_MODEL:-qwen3.5:2b}
       Llm__Ollama__EmbeddingModel: ${OLLAMA_EMBEDDING_MODEL:-qwen3-embedding:0.6b}
+      Llm__Ollama__AttachedCharacters: ${OLLAMA_ATTACHED_CHARACTERS:-8000}
       Llm__Azure__Endpoint: ${AZURE_OPENAI_ENDPOINT:-}
       Llm__Azure__ApiKey: ${AZURE_OPENAI_API_KEY:-}
       Llm__Azure__ChatDeployment: ${AZURE_OPENAI_CHAT_DEPLOYMENT:-}

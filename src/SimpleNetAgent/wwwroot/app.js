@@ -1,7 +1,7 @@
 import { render } from './markdown.js';
 
 const $ = id => document.getElementById(id);
-const state = { user: null, guest: false, guestChat: [], info: null, users: [], editingUserId: null, providers: [], editingProviderId: null, mcpServers: [], editingMcpId: null, skills: [], chats: [], agents: [], agentId: null, conversationId: null, editingId: null, reply: null };
+const state = { user: null, guest: false, guestChat: [], info: null, users: [], editingUserId: null, providers: [], editingProviderId: null, mcpServers: [], editingMcpId: null, skills: [], chats: [], agents: [], agentId: null, conversationId: null, editingId: null, reply: null, files: [] };
 
 // ---- Helpers ----
 
@@ -74,6 +74,45 @@ function addMessage(role, text) {
   return node;
 }
 
+/** The names of the files that belong to a question. */
+function addFiles(names) {
+  if (names.length) $('messages').append(element('div', names.join(', '), { className: 'message files' }));
+}
+
+function showAttached() {
+  $('attached').hidden = !state.files.length;
+  $('attached').replaceChildren(...state.files.map(file => {
+    const row = element('li', '');
+    row.append(element('span', file.name), removeButton(`Remove ${file.name}`, () => {
+      state.files = state.files.filter(f => f !== file);
+      showAttached();
+    }));
+    return row;
+  }));
+}
+
+/** Photos are far larger than models can use, and slow on a local one, so they are scaled down first. */
+async function shrink(file) {
+  const longest = 1280;
+  if (!file.type.startsWith('image/')) return file;
+  const picture = await createImageBitmap(file).catch(() => null);
+  const scale = picture && longest / Math.max(picture.width, picture.height);
+  if (!picture || scale >= 1) return file;
+  const canvas = element('canvas', '', { width: Math.round(picture.width * scale), height: Math.round(picture.height * scale) });
+  const context = canvas.getContext('2d');
+  context.fillStyle = 'white'; // JPEG has no transparency.
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(picture, 0, 0, canvas.width, canvas.height);
+  return new Promise(resolve => canvas.toBlob(blob => resolve(blob ?? file), 'image/jpeg', 0.9));
+}
+
+const toBase64 = blob => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(reader.result.slice(reader.result.indexOf(',') + 1));
+  reader.onerror = () => reject(new Error('A file could not be read.'));
+  reader.readAsDataURL(blob);
+});
+
 /** What the model thought before it answered, folded away. Returns the element that holds the text. */
 function addThoughts(text) {
   const node = element('details', '', { className: 'thoughts' });
@@ -121,6 +160,7 @@ async function openChat(id) {
     messages.forEach(m => {
       if (m.thoughts) addThoughts(m.thoughts);
       addMessage(m.role, m.content);
+      addFiles(m.attachments);
       if (m.role === 'assistant') addRating(m);
     });
   } else showWelcome();
@@ -162,7 +202,11 @@ async function send() {
   $('send').textContent = 'Stop';
   $('messages').querySelector('.welcome')?.remove();
   $('input').value = '';
+  const files = state.files;
+  state.files = [];
+  showAttached();
   addMessage('user', message);
+  addFiles(files.map(f => f.name));
   const activity = addMessage('activity', 'Thinking…');
   const isNew = !state.guest && !state.conversationId;
   let answer = null;
@@ -174,12 +218,13 @@ async function send() {
     const history = [...state.guestChat.slice(-19), { role: 'user', content: message }];
     // A shortened history must still begin with a question.
     if (history[0].role === 'assistant') history.shift();
+    const attachments = await Promise.all(files.map(async f => ({ name: f.name, data: await toBase64(await shrink(f)) })));
     const response = await fetch(state.guest ? '/api/guest/chat' : '/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(state.guest
         ? { agentId: state.agentId, messages: history }
-        : { agentId: state.agentId, conversationId: state.conversationId, message }),
+        : { agentId: state.agentId, conversationId: state.conversationId, message, attachments }),
       signal: reply.signal,
     });
     if (response.status === 401) return signedOut();
@@ -225,6 +270,8 @@ async function send() {
     if (error.name === 'AbortError') addMessage('activity', 'Stopped. This exchange was not saved.');
     else {
       if (!$('input').value) $('input').value = message; // Keep the question so it can be sent again.
+      if (!state.files.length) state.files = files;
+      showAttached();
       throw error;
     }
   } finally {
@@ -754,6 +801,13 @@ $('composer').onsubmit = event => {
   event.preventDefault();
   if (state.reply) state.reply.abort();
   else guard(send)();
+};
+$('attach').onclick = () => $('attach-files').click();
+$('attach-files').onchange = () => {
+  state.files = [...state.files, ...$('attach-files').files];
+  $('attach-files').value = '';
+  showAttached();
+  $('input').focus();
 };
 $('input').onkeydown = event => {
   if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return; // isComposing: Vietnamese and other IMEs

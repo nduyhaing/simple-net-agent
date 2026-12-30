@@ -3,7 +3,11 @@ using Npgsql;
 namespace SimpleNetAgent.Data;
 
 /// <param name="Rating">1 for good, -1 for bad, 0 when not rated.</param>
-public sealed record MessageRecord(long Id, string Role, string Content, DateTime CreatedAt, int Rating, string Comment, string Thoughts);
+/// <param name="Attachments">The names of the files that came with a question.</param>
+public sealed record MessageRecord(long Id, string Role, string Content, DateTime CreatedAt, int Rating, string Comment, string Thoughts, string[] Attachments);
+
+/// <param name="MediaType">Null for text, which is stored as UTF-8. Otherwise the type of a picture.</param>
+public sealed record Attachment(string Name, string? MediaType, byte[] Content);
 
 public sealed record SearchHit(Guid ConversationId, Guid AgentId, string Title, string Excerpt, DateTime UpdatedAt);
 
@@ -20,6 +24,13 @@ public sealed partial class Store
         ALTER TABLE messages ADD COLUMN IF NOT EXISTS comment text NOT NULL DEFAULT '';
         ALTER TABLE messages ADD COLUMN IF NOT EXISTS rated_at timestamptz;
         ALTER TABLE messages ADD COLUMN IF NOT EXISTS thoughts text NOT NULL DEFAULT '';
+        CREATE TABLE IF NOT EXISTS attachments (
+            message_id bigint NOT NULL REFERENCES messages ON DELETE CASCADE,
+            position int NOT NULL,
+            name text NOT NULL,
+            media_type text,
+            content bytea NOT NULL,
+            PRIMARY KEY (message_id, position));
         CREATE TABLE IF NOT EXISTS shares (
             id uuid PRIMARY KEY,
             token_hash bytea NOT NULL UNIQUE,
@@ -53,9 +64,11 @@ public sealed partial class Store
     /// <summary>The newest messages, oldest first.</summary>
     public async Task<List<MessageRecord>> ListMessagesAsync(Guid conversationId, int limit, CancellationToken ct)
     {
-        var rows = await QueryAsync(
-            "SELECT id, role, content, created_at, rating, comment, thoughts FROM messages WHERE conversation_id = $1 ORDER BY id DESC LIMIT $2",
-            r => new MessageRecord(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetDateTime(3), r.GetInt16(4), r.GetString(5), r.GetString(6)), ct, conversationId, limit);
+        var rows = await QueryAsync("""
+            SELECT id, role, content, created_at, rating, comment, thoughts, ARRAY(SELECT name FROM attachments WHERE message_id = m.id ORDER BY position)
+            FROM messages m WHERE conversation_id = $1 ORDER BY id DESC LIMIT $2
+            """,
+            r => new MessageRecord(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetDateTime(3), r.GetInt16(4), r.GetString(5), r.GetString(6), r.GetFieldValue<string[]>(7)), ct, conversationId, limit);
         rows.Reverse();
         return rows;
     }
@@ -64,18 +77,39 @@ public sealed partial class Store
     /// Saves a question together with its answer, so a failed reply never leaves half a turn behind.
     /// Returns the id of the answer, or null when the conversation was deleted meanwhile.
     /// </summary>
-    public async Task<long?> AddTurnAsync(Guid conversationId, string question, string answer, string thoughts, CancellationToken ct)
+    public async Task<long?> AddTurnAsync(Guid conversationId, string question, string answer, string thoughts, IReadOnlyList<Attachment> attachments, CancellationToken ct)
     {
-        var ids = await QueryAsync("""
+        await using var connection = await db.OpenConnectionAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+        var ids = new List<long>();
+        await using (var insert = Command("""
             WITH touched AS (UPDATE conversations SET updated_at = now() WHERE id = $1 RETURNING id)
             INSERT INTO messages (conversation_id, role, content, thoughts)
             SELECT touched.id, turn.role, turn.content, turn.thoughts
             FROM touched, (VALUES (1, 'user', $2, ''), (2, 'assistant', $3, $4)) AS turn (n, role, content, thoughts)
             ORDER BY turn.n
             RETURNING id
-            """, r => r.GetInt64(0), ct, conversationId, question, answer, thoughts);
-        return ids.Count == 0 ? null : ids.Max();
+            """, [conversationId, question, answer, thoughts]))
+        {
+            insert.Connection = connection;
+            await using var reader = await insert.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct)) ids.Add(reader.GetInt64(0));
+        }
+        if (ids.Count == 0) return null;
+        for (var i = 0; i < attachments.Count; i++)
+        {
+            await using var insert = Command("INSERT INTO attachments (message_id, position, name, media_type, content) VALUES ($1, $2, $3, $4::text, $5)",
+                [ids.Min(), i, attachments[i].Name, attachments[i].MediaType, attachments[i].Content]);
+            insert.Connection = connection;
+            await insert.ExecuteNonQueryAsync(ct);
+        }
+        await transaction.CommitAsync(ct);
+        return ids.Max();
     }
+
+    public Task<List<(long MessageId, Attachment File)>> ListAttachmentsAsync(long[] messageIds, CancellationToken ct) =>
+        QueryAsync("SELECT message_id, name, media_type, content FROM attachments WHERE message_id = ANY($1) ORDER BY message_id, position",
+            r => (r.GetInt64(0), new Attachment(r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2), r.GetFieldValue<byte[]>(3))), ct, messageIds);
 
     /// <summary>Finds the user's own chats by title or by anything said in them.</summary>
     public Task<List<SearchHit>> SearchConversationsAsync(Guid ownerId, string text, CancellationToken ct)

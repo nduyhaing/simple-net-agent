@@ -7,13 +7,23 @@ using SimpleNetAgent.Data;
 namespace SimpleNetAgent.Llm;
 
 /// <summary>Finds the model an agent talks to: its own provider, or the default one from the settings.</summary>
-public sealed class ChatClients(Store store, LlmConnection fallback, IDataProtectionProvider protection)
+public sealed class ChatClients(Store store, LlmConnection fallback, IDataProtectionProvider protection, IConfiguration configuration)
 {
     private const string NoKey = "not-needed"; // The client refuses an empty key, even for servers that ignore it.
 
     private readonly IDataProtector _protector = protection.CreateProtector("provider-keys");
 
     public string Protect(string key) => _protector.Protect(key);
+
+    /// <summary>
+    /// How much attached text an agent's model gets. Ollama loads models with a small context by default and drops
+    /// what does not fit without an error, so it gets much less than hosted models.
+    /// </summary>
+    public async Task<int> AttachedCharactersAsync(AgentRecord agent, CancellationToken ct)
+    {
+        var kind = agent.ProviderId is { } id ? (await store.FindProviderAsync(id, ct))?.Kind : fallback.Provider;
+        return kind == "ollama" ? configuration.GetValue("Llm:Ollama:AttachedCharacters", 8_000) : 100_000;
+    }
 
     public async Task<IChatClient> ForAgentAsync(AgentRecord agent, UsageMeter meter, CancellationToken ct)
     {

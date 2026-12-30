@@ -17,12 +17,12 @@ public static class ChatApi
     private const int HistoryLimit = 20;
     private const int GuestMessageLength = 4000;
 
-    public sealed record ChatInput(Guid AgentId, Guid? ConversationId, string? Message);
+    public sealed record ChatInput(Guid AgentId, Guid? ConversationId, string? Message, Attachments.Input[]? Attachments);
     public sealed record GuestMessage(string? Role, string? Content);
     public sealed record GuestInput(Guid AgentId, GuestMessage[]? Messages);
 
     /// <summary>What a reply needs, so that endpoints can ask for it as a single service.</summary>
-    public sealed record Services(Store Store, AgentBuilder Builder, ChatTitles Titles, ILogger<Services> Log);
+    public sealed record Services(Store Store, AgentBuilder Builder, ChatClients Clients, ChatTitles Titles, ILogger<Services> Log);
 
     public static void MapChatApi(this IEndpointRouteBuilder app)
     {
@@ -50,15 +50,29 @@ public static class ChatApi
             && (await store.FindConversationAsync(existing, ct) is not { } found || found.AgentId != agent.Id || found.OwnerId != user.Id))
             return Results.NotFound();
 
+        List<Attachment> files;
+        try
+        {
+            files = await Task.Run(() => Attachments.Read(input.Attachments ?? []), ct);
+        }
+        catch (FormatException ex)
+        {
+            return Results.Problem(ex.Message, statusCode: 400);
+        }
+
         var conversationId = input.ConversationId ?? Guid.NewGuid();
         var history = input.ConversationId is null ? [] : await store.ListMessagesAsync(conversationId, HistoryLimit, ct);
-        List<ChatMessage> messages = [.. history.Select(m => new ChatMessage(new ChatRole(m.Role), m.Content)), new(ChatRole.User, question)];
+        var earlier = (await store.ListAttachmentsAsync([.. history.Where(m => m.Attachments.Length > 0).Select(m => m.Id)], ct)).ToLookup(a => a.MessageId, a => a.File);
+        var limit = await services.Clients.AttachedCharactersAsync(agent, ct);
+        var (messages, shortened) = Attachments.Combine(
+            [.. history.Select(m => (m.Role, m.Content, (IReadOnlyList<Attachment>)[.. earlier[m.Id]])), ("user", question, files)], limit);
+        string[] warnings = shortened ? [$"The attached text is too long for this model. It only reads the first {limit:N0} characters."] : [];
 
-        return await ReplyAsync(agent, user, messages, http, services, async (answer, thoughts) =>
+        return await ReplyAsync(agent, user, messages, warnings, http, services, async (answer, thoughts) =>
         {
             if (input.ConversationId is null)
                 await store.CreateConversationAsync(conversationId, agent.Id, user.Id, ChatTitles.FromQuestion(question), ct);
-            var messageId = await store.AddTurnAsync(conversationId, question, answer, thoughts, ct);
+            var messageId = await store.AddTurnAsync(conversationId, question, answer, thoughts, files, ct);
             return new { conversationId, messageId };
         }, ct);
     }
@@ -102,10 +116,10 @@ public static class ChatApi
             return Results.NotFound();
 
         return await ReplyAsync(agent, CurrentUser.Guest, [.. messages.Select(m => new ChatMessage(new ChatRole(m.Role!), m.Content))],
-            http, services, (_, _) => Task.FromResult<object>(new { }), ct);
+            [], http, services, (_, _) => Task.FromResult<object>(new { }), ct);
     }
 
-    private static async Task<IResult> ReplyAsync(AgentRecord agent, CurrentUser user, List<ChatMessage> messages, HttpContext http,
+    private static async Task<IResult> ReplyAsync(AgentRecord agent, CurrentUser user, List<ChatMessage> messages, string[] warnings, HttpContext http,
         Services services, Func<string, string, Task<object>> save, CancellationToken ct)
     {
         http.Response.ContentType = "text/event-stream";
@@ -116,7 +130,7 @@ public static class ChatApi
         try
         {
             await using var runnable = await services.Builder.BuildAsync(agent, user, meter, ct);
-            foreach (var message in runnable.Warnings)
+            foreach (var message in warnings.Concat(runnable.Warnings))
                 await SendAsync("warning", new { message });
 
             var answer = new StringBuilder();
@@ -150,7 +164,8 @@ public static class ChatApi
         {
             // The response has already started, so the failure has to travel inside the stream.
             services.Log.LogError(ex, "Reply failed for agent {AgentId}", agent.Id);
-            await SendAsync("error", new { message = "The model could not answer. Check the application log for the reason." });
+            var hint = messages.Any(m => m.Contents.Any(c => c is DataContent)) ? " It may not be able to read pictures." : "";
+            await SendAsync("error", new { message = $"The model could not answer.{hint} Check the application log for the reason." });
         }
         finally
         {

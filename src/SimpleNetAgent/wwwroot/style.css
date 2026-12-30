@@ -112,6 +112,9 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .welcome { color: var(--muted); }
 
 #notice { margin: 0; padding: 8px max(24px, calc(50% - 380px)); color: var(--danger); }
+.message.files { margin: -12px 0 18px 15%; font-size: 13px; color: var(--muted); }
+#attached { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0; padding: 8px max(24px, calc(50% - 380px)) 0; }
+#attached li { display: flex; align-items: center; padding-left: 10px; background: var(--panel); border-radius: 6px; font-size: 13px; overflow-wrap: anywhere; }
 #composer { display: flex; gap: 8px; align-items: flex-end; padding: 12px max(24px, calc(50% - 380px)) 20px; }
 #input { flex: 1; min-width: 0; resize: vertical; }
 
