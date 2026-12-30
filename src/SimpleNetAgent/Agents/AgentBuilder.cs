@@ -97,7 +97,8 @@ public sealed class AgentBuilder(
         var instructions = agent.Instructions;
         if (tools.Any(t => t.Name == ToolBox.SearchToolName))
             instructions += "\n\nYou have documents. Call search_documents before answering a question they might cover, "
-                + "base the answer on what it returns and name the source document. If it returns nothing relevant, say so.";
+                + "base the answer on what it returns and name the source document. If it returns nothing relevant, say so. "
+                + "Files and pictures attached to a message are not among them: read those directly.";
         if (await SkillsOfAsync(agent, ct) is { Count: > 0 } skills)
             instructions += "\n\nYou have skills, which are instructions for certain tasks. When a request fits one, call load_skill "
                 + "with its name first and follow what it says.\n" + string.Join('\n', skills.Select(s => $"- {s.Name}: {s.Description}"));

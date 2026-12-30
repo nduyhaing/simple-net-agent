@@ -5,12 +5,14 @@ Azure OpenAI and other model services.
 
 ## Features
 
-- **Agents** with their own instructions, model, temperature and tools. One agent can ask others for help.
+- **Agents** with their own instructions, model, temperature and tools. One agent can ask others for help,
+  and an agent can think before it answers.
 - **Models** from Ollama, Azure OpenAI, OpenAI, Anthropic, Google Gemini or any OpenAI-compatible service.
 - **Tools**: time, calculator, weather, web pages, web search and any MCP server.
 - **Skills**: written instructions an agent opens when a task needs them.
-- **Knowledge** from PDF, Word and text files, found by meaning and by exact words.
-- **Chat** with streaming replies, history, search, ratings, share links and personal preferences.
+- **Knowledge** from PDF, Word and text files, web pages and pasted text, found by meaning and by exact words.
+- **Chat** with streaming replies, attached files and pictures, automatic titles, history, search, ratings,
+  share links and personal preferences.
 - **Access** by account, role and agent, with optional guests who need no account.
 - **Administration** of users, models, tools and skills, with token statistics.
 
@@ -91,6 +93,7 @@ Settings live in `.env`, which Git ignores. Run `start.ps1` again after changing
 | --- | --- |
 | Default provider, `ollama` or `azure` | `LLM_PROVIDER` |
 | Ollama models | `OLLAMA_CHAT_MODEL`, `OLLAMA_EMBEDDING_MODEL` |
+| Attached text an Ollama model gets | `OLLAMA_ATTACHED_CHARACTERS` |
 | Ollama on another computer | `OLLAMA_BASE_URL` |
 | Azure OpenAI | `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_CHAT_DEPLOYMENT`, `AZURE_OPENAI_EMBEDDING_DEPLOYMENT` |
 | Web search ([Brave Search](https://brave.com/search/api/) key) | `BRAVE_SEARCH_API_KEY` |
@@ -112,6 +115,22 @@ which ones it has. Document search always uses the embedding model from `.env`.
 
 So far the app has been tested with Ollama only. The others use the same protocol but still need a test with a real key.
 
+### Thinking
+
+Turn on **Think before answering** for an agent whose model can reason. Answers to hard questions get better but
+take longer. The thoughts appear folded above the answer if the service sends them; some, such as OpenAI, keep
+them to themselves. With a model that cannot reason, the service may refuse the request.
+
+## Attached files
+
+**Attach** adds up to 5 files of 10 MB together to a question: PDF, Word, text and pictures (PNG, JPEG, WebP, GIF).
+Pictures need a model that can see, such as the default `qwen3.5:2b`. Files stay with the chat, and the agent
+still knows them in later questions. Guests cannot attach files, and share links show only the messages.
+
+Ollama gives a model little room by default, so a local model reads only the first 8,000 characters of attached
+text. The app says so when it cuts a file. To raise the limit, increase the context length in Ollama's settings
+and then `OLLAMA_ATTACHED_CHARACTERS`. Other services get up to 100,000 characters.
+
 ## Accounts and access
 
 People sign in with a name and password. Administrators create the accounts, give them roles, and decide for each
@@ -125,7 +144,14 @@ agent who can use it: everyone who signs in, only certain roles, or everybody in
 
 ## Knowledge
 
-Add PDF, Word (`.docx`) or UTF-8 text files of up to 20 MB under **Documents**, sorted into folders if you like.
+Administrators add knowledge under **Documents**, sorted into folders if they like:
+
+- **Add files** takes PDF, Word (`.docx`) and UTF-8 text files of up to 20 MB.
+- **Add web page** copies the text of a public page as it is at that moment.
+- **Add text** keeps text you paste.
+
+The arrow next to a document downloads the original. Documents added before this existed have none.
+
 The app splits them into passages and searches those in two ways: by meaning, with vectors, and by the words they
 contain, which finds names and product codes. Scanned PDFs hold only pictures and are refused.
 
