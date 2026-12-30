@@ -351,6 +351,23 @@ async function loadShares() {
   });
 }
 
+async function viewDocument(agentId, doc) {
+  const { text, shortened } = await api(`/api/agents/${agentId}/documents/${doc.id}/text`);
+  const move = element('button', 'Move to folder', { type: 'button', onclick: guard(async () => {
+    const folder = prompt(`Move "${doc.name}" to which folder? Leave empty for none.`, doc.folder);
+    if (folder === null) return;
+    $('viewer-dialog').close();
+    await api(`/api/agents/${agentId}/documents/${doc.id}/folder`, 'PUT', { folder });
+    await loadDocuments();
+  }) });
+  const actions = [move];
+  if (doc.hasFile) actions.push(element('a', 'Download', { href: `/api/agents/${agentId}/documents/${doc.id}/file`, download: doc.name, className: 'button' }));
+  showViewer(doc.name, [
+    element('p', shortened ? 'The beginning of the text the agent can search.' : 'This is the text the agent can search.', { className: 'activity' }),
+    ...(/\.md$/i.test(doc.name) ? render(text) : [element('div', text, { className: 'plain' })]),
+  ], actions);
+}
+
 async function loadDocuments() {
   if (!state.user?.isAdmin) return;
   const agentId = state.agentId;
@@ -364,13 +381,8 @@ async function loadDocuments() {
     const row = element('li', '');
     const label = element('button', doc.searchable ? doc.name : `${doc.name} (add again)`, {
       type: 'button',
-      onclick: guard(async () => {
-        const folder = prompt(`Move "${doc.name}" to which folder? Leave empty for none.`, doc.folder);
-        if (folder === null) return;
-        await api(`/api/agents/${agentId}/documents/${doc.id}/folder`, 'PUT', { folder });
-        await loadDocuments();
-      }),
-      title: doc.searchable ? `${doc.name}, ${doc.chunks} passages. Click to move it.` : 'Indexed with a different embedding model. Add the file again to search it.',
+      onclick: guard(() => viewDocument(agentId, doc)),
+      title: doc.searchable ? `${doc.name}, ${doc.chunks} passages` : 'Indexed with a different embedding model. Add the file again to search it.',
       className: doc.searchable ? '' : 'stale',
     });
     row.append(label);

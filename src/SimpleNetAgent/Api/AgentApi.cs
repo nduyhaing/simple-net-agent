@@ -10,6 +10,7 @@ namespace SimpleNetAgent.Api;
 public static class AgentApi
 {
     private const int MaxDocumentBytes = 20_000_000;
+    private const int MaxPreview = 200_000;
 
     public sealed record FolderInput(string? Folder);
     public sealed record TextInput(string? Name, string? Text, string? Folder);
@@ -108,6 +109,28 @@ public static class AgentApi
         agents.MapGet("/{id:guid}/documents/{documentId:guid}/file", async (Guid id, Guid documentId, Store store, CancellationToken ct) =>
             await store.ReadDocumentFileAsync(id, documentId, ct) is { } file
                 ? Results.File(file.Content, "application/octet-stream", file.Name) : Results.NotFound());
+
+        // The text the agent works with, which also shows whether a file was read correctly.
+        agents.MapGet("/{id:guid}/documents/{documentId:guid}/text", async (Guid id, Guid documentId, Store store, CancellationToken ct) =>
+        {
+            string text;
+            if (await store.ReadDocumentFileAsync(id, documentId, ct) is { } file)
+            {
+                try
+                {
+                    text = await Task.Run(() => DocumentReader.Read(file.Name, file.Content), ct);
+                }
+                catch (FormatException ex)
+                {
+                    return Results.Problem(ex.Message, statusCode: 400);
+                }
+            }
+            else if (await store.ListPassagesAsync(id, documentId, ct) is { Count: > 0 } passages)
+                text = string.Join("\n\n[…]\n\n", passages); // From before the app kept the original files.
+            else
+                return Results.NotFound();
+            return Results.Ok(new { Text = text.Length > MaxPreview ? text[..MaxPreview] : text, Shortened = text.Length > MaxPreview });
+        });
 
         agents.MapPut("/{id:guid}/documents/{documentId:guid}/folder", async (Guid id, Guid documentId, FolderInput input, Store store, CancellationToken ct) =>
             CleanFolder(input.Folder) is not { } folder ? FolderTooLong()

@@ -128,6 +128,10 @@ public sealed partial class Store(NpgsqlDataSource db)
         await QueryAsync("SELECT d.name, f.content FROM documents d JOIN document_files f ON f.document_id = d.id WHERE d.id = $1 AND d.agent_id = $2",
             r => (r.GetString(0), r.GetFieldValue<byte[]>(1)), ct, id, agentId) is [var file] ? file : null;
 
+    public Task<List<string>> ListPassagesAsync(Guid agentId, Guid documentId, CancellationToken ct) => QueryAsync(
+        "SELECT c.content FROM chunks c JOIN documents d ON d.id = c.document_id WHERE d.id = $1 AND d.agent_id = $2 ORDER BY c.position",
+        r => r.GetString(0), ct, documentId, agentId);
+
     public async Task AddDocumentAsync(Guid id, Guid agentId, string folder, string name, byte[] file, string embeddingModel,
         IReadOnlyList<(string Text, ReadOnlyMemory<float> Vector)> chunks, CancellationToken ct)
     {
