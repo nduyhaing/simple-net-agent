@@ -133,6 +133,18 @@ async function* readEvents(response) {
   }
 }
 
+/** Asks for a better title in the background. The first question stays the title when that fails. */
+async function nameChat(id) {
+  try {
+    const { title } = await api(`/api/conversations/${id}/title`, 'POST');
+    const chat = state.chats.find(c => c.id === id);
+    if (!chat || chat.title === title) return;
+    if ($('search').value) chat.title = title; // The list shows search results now.
+    else await loadChats();
+    markCurrentChat();
+  } catch { /* Not worth interrupting anybody. */ }
+}
+
 async function send() {
   const message = $('input').value.trim();
   if (!message || state.reply) return;
@@ -142,6 +154,7 @@ async function send() {
   $('input').value = '';
   addMessage('user', message);
   const activity = addMessage('activity', 'Thinking…');
+  const isNew = !state.guest && !state.conversationId;
   let answer = null;
   let answerText = '';
   let finished = false;
@@ -185,6 +198,7 @@ async function send() {
     }
     if (!finished && !reply.signal.aborted) throw new Error('The connection closed before the reply was complete.');
     await loadChats();
+    if (isNew && state.conversationId) nameChat(state.conversationId);
   } catch (error) {
     activity.remove();
     if (error.name === 'AbortError') addMessage('activity', 'Stopped. This exchange was not saved.');

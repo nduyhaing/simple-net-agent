@@ -42,6 +42,10 @@ public sealed partial class Store
     public Task RenameConversationAsync(Guid id, string title, CancellationToken ct) =>
         ExecuteAsync("UPDATE conversations SET title = $2 WHERE id = $1", ct, id, title);
 
+    /// <summary>Changes the title only while it is still the old one, so a name the owner chose meanwhile stays.</summary>
+    public async Task<bool> ReplaceTitleAsync(Guid id, string old, string title, CancellationToken ct) =>
+        await ExecuteAsync("UPDATE conversations SET title = $3 WHERE id = $1 AND title = $2", ct, id, old, title) > 0;
+
     public async Task<bool> DeleteConversationAsync(Guid id, CancellationToken ct) =>
         await ExecuteAsync("DELETE FROM conversations WHERE id = $1", ct, id) > 0;
 

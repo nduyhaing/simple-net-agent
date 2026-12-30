@@ -22,11 +22,14 @@ public static class ChatApi
     public sealed record GuestInput(Guid AgentId, GuestMessage[]? Messages);
 
     /// <summary>What a reply needs, so that endpoints can ask for it as a single service.</summary>
-    public sealed record Services(Store Store, AgentBuilder Builder, ILogger<Services> Log);
+    public sealed record Services(Store Store, AgentBuilder Builder, ChatTitles Titles, ILogger<Services> Log);
 
     public static void MapChatApi(this IEndpointRouteBuilder app)
     {
         app.MapPost("/api/chat", ChatAsync).RequireAuthorization();
+
+        // Separate from the reply, so that nobody has to wait for a title before asking the next question.
+        app.MapPost("/api/conversations/{id:guid}/title", SuggestTitleAsync).RequireAuthorization();
 
         app.MapGet("/api/guest/agents", async (Store store, CancellationToken ct) =>
             (await store.ListAgentsAsync(ct)).Where(CurrentUser.Guest.CanUse).Select(a => new { a.Id, a.Name, a.Description }));
@@ -54,10 +57,39 @@ public static class ChatApi
         return await ReplyAsync(agent, user, messages, http, services, async answer =>
         {
             if (input.ConversationId is null)
-                await store.CreateConversationAsync(conversationId, agent.Id, user.Id, TitleFrom(question), ct);
+                await store.CreateConversationAsync(conversationId, agent.Id, user.Id, ChatTitles.FromQuestion(question), ct);
             var messageId = await store.AddTurnAsync(conversationId, question, answer, ct);
             return new { conversationId, messageId };
         }, ct);
+    }
+
+    /// <summary>Names a chat that still carries its first question as the title. Otherwise returns the title it has.</summary>
+    private static async Task<IResult> SuggestTitleAsync(Guid id, CurrentUser user, Services services, CancellationToken ct)
+    {
+        var store = services.Store;
+        if (await store.FindConversationAsync(id, ct) is not { } chat || chat.OwnerId != user.Id
+            || await store.FindAgentAsync(chat.AgentId, ct) is not { } agent || !user.CanUse(agent))
+            return Results.NotFound();
+
+        if (await store.ListMessagesAsync(id, HistoryLimit, ct) is [{ Role: "user" } question, { Role: "assistant" } answer]
+            && chat.Title == ChatTitles.FromQuestion(question.Content))
+        {
+            var meter = new UsageMeter();
+            try
+            {
+                if (await services.Titles.SuggestAsync(agent, question.Content, answer.Content, meter, ct) is { } title)
+                    await store.ReplaceTitleAsync(id, chat.Title, title, ct);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                services.Log.LogWarning(ex, "Naming a chat of agent {AgentId} failed", agent.Id); // The question stays the title.
+            }
+            finally
+            {
+                await SaveUsageAsync(agent, user, meter, services);
+            }
+        }
+        return Results.Ok(new { (await store.FindConversationAsync(id, ct) ?? chat).Title });
     }
 
     private static async Task<IResult> GuestChatAsync(GuestInput input, HttpContext http, Services services, CancellationToken ct)
@@ -139,11 +171,5 @@ public static class ChatApi
         {
             services.Log.LogWarning(ex, "Saving the token use of agent {AgentId} failed", agent.Id);
         }
-    }
-
-    internal static string TitleFrom(string question)
-    {
-        var line = question.ReplaceLineEndings(" ");
-        return line.Length <= 60 ? line : line[..59].TrimEnd() + "…";
     }
 }
