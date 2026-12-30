@@ -1,3 +1,5 @@
+import { render } from './markdown.js';
+
 // The token sits after the # of the address, which browsers never send to a server or write to its logs.
 const token = location.hash.slice(1);
 const title = document.getElementById('title');
@@ -10,8 +12,11 @@ try {
   const chat = await response.json();
   if (!response.ok) throw new Error(chat.detail);
   title.textContent = chat.title;
-  document.getElementById('messages').append(...chat.messages.map(m =>
-    Object.assign(document.createElement('div'), { className: `message ${m.role}`, textContent: m.content })));
+  for (const { role, content } of chat.messages) {
+    const node = Object.assign(document.createElement('div'), { className: `message ${role}` });
+    node.append(...(role === 'assistant' ? render(content) : [content]));
+    document.getElementById('messages').append(node);
+  }
 } catch (error) {
   title.textContent = error.message || 'This chat could not be opened.';
 }

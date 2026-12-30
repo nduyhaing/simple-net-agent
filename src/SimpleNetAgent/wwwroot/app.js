@@ -1,3 +1,5 @@
+import { render } from './markdown.js';
+
 const $ = id => document.getElementById(id);
 const state = { user: null, guest: false, guestChat: [], info: null, users: [], editingUserId: null, providers: [], editingProviderId: null, mcpServers: [], editingMcpId: null, skills: [], chats: [], agents: [], agentId: null, conversationId: null, editingId: null, reply: null };
 
@@ -65,7 +67,8 @@ const guard = action => async event => {
 // ---- Chat ----
 
 function addMessage(role, text) {
-  const node = element('div', text, { className: `message ${role}` });
+  const node = element('div', role === 'assistant' ? '' : text, { className: `message ${role}` });
+  if (role === 'assistant') node.append(...render(text));
   $('messages').append(node);
   node.scrollIntoView({ block: 'end' });
   return node;
@@ -140,6 +143,7 @@ async function send() {
   addMessage('user', message);
   const activity = addMessage('activity', 'Thinking…');
   let answer = null;
+  let answerText = '';
   let finished = false;
 
   try {
@@ -165,7 +169,8 @@ async function send() {
       } else if (type === 'text') {
         if (!tools.length) activity.remove();
         answer ??= addMessage('assistant', '');
-        answer.textContent += data.text;
+        answerText += data.text;
+        answer.replaceChildren(...render(answerText));
         answer.scrollIntoView({ block: 'end' });
       } else if (type === 'warning') {
         activity.before(element('div', data.message, { className: 'message activity' }));
@@ -173,7 +178,7 @@ async function send() {
         throw new Error(data.message);
       } else if (type === 'done') {
         finished = true;
-        if (state.guest) state.guestChat = [...history, { role: 'assistant', content: answer.textContent.slice(0, 4000) }];
+        if (state.guest) state.guestChat = [...history, { role: 'assistant', content: answerText.slice(0, 4000) }];
         state.conversationId = data.conversationId ?? null;
         if (data.messageId) addRating({ id: data.messageId, rating: 0 });
       }
