@@ -182,13 +182,17 @@ public static class AgentApi
         if (mcpServers.Except((await store.ListMcpServersAsync(ct)).Select(s => s.Id)).Any())
             return Results.Problem("That MCP server no longer exists.", statusCode: 400);
 
+        var mcpTools = (input.McpTools ?? []).Where(t => mcpServers.Any(s => t.StartsWith($"{s}/", StringComparison.Ordinal))).Distinct().ToArray();
+        if (mcpTools.Length > 500 || mcpTools.Any(t => t.Length > 300))
+            return Results.Problem("Those are too many MCP tools, or their names are too long.", statusCode: 400);
+
         var skills = (input.Skills ?? []).Distinct().ToArray();
         if (skills.Except((await store.ListSkillsAsync(ct)).Select(s => s.Id)).Any())
             return Results.Problem("That skill no longer exists.", statusCode: 400);
 
         var agent = new AgentRecord(id, input.Name.Trim(), input.Description?.Trim() ?? "", input.Instructions?.Trim() ?? "",
             [.. tools.Distinct()], [.. (input.Helpers ?? []).Where(h => h != id).Distinct()], access, AccountApi.CleanRoles(input.Roles),
-            provider?.Id, provider is null ? null : input.Model, input.Temperature, mcpServers, skills, input.Thinking ?? false, input.MaxTokens, input.Published ?? true);
+            provider?.Id, provider is null ? null : input.Model, input.Temperature, mcpServers, skills, input.Thinking ?? false, input.MaxTokens, input.Published ?? true, mcpTools);
         await store.SaveAgentAsync(agent, ct);
         return Results.Ok(agent);
     }

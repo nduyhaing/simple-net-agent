@@ -77,7 +77,8 @@ public sealed class AgentBuilder(
             {
                 var (client, offered) = await mcp.ConnectAsync(server, ct);
                 result.Connections.Add(client);
-                tools.AddRange(offered.Select(tool => tool.WithName(McpConnector.ToolName(position, tool.Name))).DistinctBy(tool => tool.Name));
+                var chosen = McpConnector.ChosenTools(agent.McpTools, serverId);
+                tools.AddRange(offered.Where(tool => chosen?.Contains(tool.Name) ?? true).Select(tool => tool.WithName(McpConnector.ToolName(position, tool.Name))).DistinctBy(tool => tool.Name));
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {

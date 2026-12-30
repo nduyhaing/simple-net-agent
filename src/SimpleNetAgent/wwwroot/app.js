@@ -457,6 +457,40 @@ function checkboxes(container, name, options, selected, emptyText) {
   }) : [element('span', emptyText, { className: 'activity' })]));
 }
 
+/** Servers to tick, each with a button that lists its tools so that only some of them can be allowed. */
+function showMcpChoice(agent) {
+  // An empty list stands for all tools, also those the server gets later.
+  state.mcpTools = new Map(state.mcpServers.map(s => [s.id, (agent?.mcpTools ?? []).filter(t => t.startsWith(`${s.id}/`))]));
+  checkboxes($('agent-mcp'), 'mcpServers', state.mcpServers.map(s => ({ value: s.id, label: s.name, title: s.endpoint })),
+    agent?.mcpServers ?? [], 'Add a server under MCP first.');
+  for (const server of $('agent-mcp').querySelectorAll('input')) {
+    const list = element('div', '', { className: 'choices' });
+    const button = element('button', '', { type: 'button', className: 'small' });
+    const boxes = () => [...list.querySelectorAll('input')];
+    const describe = () => { button.textContent = `Choose tools (${state.mcpTools.get(server.value).length || 'all'})`; };
+    button.onclick = guardForm($('agent-form'), async () => {
+      button.disabled = true;
+      try {
+        const tools = await api(`/api/mcp-servers/${server.value}/tools`, 'POST');
+        const options = tools.map(t => ({ value: `${server.value}/${t.name}`, label: t.name, title: t.description }));
+        const chosen = state.mcpTools.get(server.value);
+        checkboxes(list, '', options, chosen.length ? chosen : options.map(o => o.value), 'The server has no tools.');
+      } finally { button.disabled = false; }
+    });
+    list.onchange = () => {
+      const chosen = boxes().filter(b => b.checked).map(b => b.value);
+      server.checked = chosen.length > 0;
+      state.mcpTools.set(server.value, chosen.length === boxes().length ? [] : chosen);
+      describe();
+    };
+    server.onchange = () => {
+      if (server.checked && !state.mcpTools.get(server.value).length) boxes().forEach(b => { b.checked = true; });
+    };
+    describe();
+    server.parentElement.after(button, list);
+  }
+}
+
 async function editAgent(agent) {
   await Promise.all([loadProviders(), loadMcpServers(), loadSkills()]);
   state.editingId = agent?.id ?? null;
@@ -467,8 +501,7 @@ async function editAgent(agent) {
   checkboxes($('helpers'), 'helpers',
     state.agents.filter(a => a.id !== agent?.id).map(a => ({ value: a.id, label: a.name, title: a.description })),
     agent?.helpers ?? [], 'Create another agent first.');
-  checkboxes($('agent-mcp'), 'mcpServers', state.mcpServers.map(s => ({ value: s.id, label: s.name, title: s.endpoint })),
-    agent?.mcpServers ?? [], 'Add a server under MCP first.');
+  showMcpChoice(agent);
   checkboxes($('agent-skills'), 'skills', state.skills.map(s => ({ value: s.id, label: s.name, title: s.description })),
     agent?.skills ?? [], 'Add a skill under Skills first.');
   const models = state.providers.flatMap(p => p.models.map(m => ({ value: JSON.stringify([p.id, m]), label: `${p.name}: ${m}` })));
@@ -496,6 +529,7 @@ async function saveAgent(data) {
     tools: data.getAll('tools'),
     helpers: data.getAll('helpers'),
     mcpServers: data.getAll('mcpServers'),
+    mcpTools: [...state.mcpTools.values()].flat(),
     skills: data.getAll('skills'),
     providerId,
     model,

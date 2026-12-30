@@ -47,6 +47,14 @@ public sealed partial class McpConnector(IDataProtectionProvider protection, ILo
         return name.Length <= 64 ? name : name[..64];
     }
 
+    /// <summary>The tools an agent may use on a server, or null for all of them.</summary>
+    public static HashSet<string>? ChosenTools(string[]? entries, Guid serverId)
+    {
+        var prefix = $"{serverId}/";
+        var chosen = (entries ?? []).Where(e => e.StartsWith(prefix, StringComparison.Ordinal)).Select(e => e[prefix.Length..]).ToHashSet();
+        return chosen.Count == 0 ? null : chosen;
+    }
+
     public void Dispose() => _http.Dispose();
 
     [GeneratedRegex("[^a-zA-Z0-9_-]")]

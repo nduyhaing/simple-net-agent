@@ -15,6 +15,7 @@ public sealed partial class Store
             protected_token text,
             created_at timestamptz NOT NULL DEFAULT now());
         ALTER TABLE agents ADD COLUMN IF NOT EXISTS mcp_servers uuid[] NOT NULL DEFAULT '{}';
+        ALTER TABLE agents ADD COLUMN IF NOT EXISTS mcp_tools text[] NOT NULL DEFAULT '{}';
         """;
 
     public Task<List<McpServerRecord>> ListMcpServersAsync(CancellationToken ct) =>
