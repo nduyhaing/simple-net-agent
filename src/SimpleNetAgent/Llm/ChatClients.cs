@@ -25,6 +25,9 @@ public sealed class ChatClients(Store store, LlmConnection fallback, IDataProtec
         return kind == "ollama" ? configuration.GetValue("Llm:Ollama:AttachedCharacters", 8_000) : 100_000;
     }
 
+    /// <summary>How long a chat may get before its older part is summarized.</summary>
+    public async Task<int> ChatCharactersAsync(AgentRecord agent, CancellationToken ct) => await AttachedCharactersAsync(agent, ct) / 2;
+
     public async Task<IChatClient> ForAgentAsync(AgentRecord agent, UsageMeter meter, CancellationToken ct)
     {
         if (agent.ProviderId is not { } id)

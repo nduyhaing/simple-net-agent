@@ -24,6 +24,8 @@ public sealed partial class Store
         ALTER TABLE messages ADD COLUMN IF NOT EXISTS comment text NOT NULL DEFAULT '';
         ALTER TABLE messages ADD COLUMN IF NOT EXISTS rated_at timestamptz;
         ALTER TABLE messages ADD COLUMN IF NOT EXISTS thoughts text NOT NULL DEFAULT '';
+        ALTER TABLE conversations ADD COLUMN IF NOT EXISTS summary text NOT NULL DEFAULT '';
+        ALTER TABLE conversations ADD COLUMN IF NOT EXISTS summarized_until bigint NOT NULL DEFAULT 0;
         CREATE TABLE IF NOT EXISTS attachments (
             message_id bigint NOT NULL REFERENCES messages ON DELETE CASCADE,
             position int NOT NULL,
@@ -62,13 +64,13 @@ public sealed partial class Store
         await ExecuteAsync("DELETE FROM conversations WHERE id = $1", ct, id) > 0;
 
     /// <summary>The newest messages, oldest first.</summary>
-    public async Task<List<MessageRecord>> ListMessagesAsync(Guid conversationId, int limit, CancellationToken ct)
+    public async Task<List<MessageRecord>> ListMessagesAsync(Guid conversationId, int limit, CancellationToken ct, long after = 0)
     {
         var rows = await QueryAsync("""
             SELECT id, role, content, created_at, rating, comment, thoughts, ARRAY(SELECT name FROM attachments WHERE message_id = m.id ORDER BY position)
-            FROM messages m WHERE conversation_id = $1 ORDER BY id DESC LIMIT $2
+            FROM messages m WHERE conversation_id = $1 AND id > $3 ORDER BY id DESC LIMIT $2
             """,
-            r => new MessageRecord(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetDateTime(3), r.GetInt16(4), r.GetString(5), r.GetString(6), r.GetFieldValue<string[]>(7)), ct, conversationId, limit);
+            r => new MessageRecord(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetDateTime(3), r.GetInt16(4), r.GetString(5), r.GetString(6), r.GetFieldValue<string[]>(7)), ct, conversationId, limit, after);
         rows.Reverse();
         return rows;
     }
@@ -107,9 +109,24 @@ public sealed partial class Store
         return ids.Max();
     }
 
-    public Task<List<(long MessageId, Attachment File)>> ListAttachmentsAsync(long[] messageIds, CancellationToken ct) =>
-        QueryAsync("SELECT message_id, name, media_type, content FROM attachments WHERE message_id = ANY($1) ORDER BY message_id, position",
-            r => (r.GetInt64(0), new Attachment(r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2), r.GetFieldValue<byte[]>(3))), ct, messageIds);
+    /// <summary>The newest files of a chat, newest question first.</summary>
+    public Task<List<(long MessageId, Attachment File)>> ListAttachmentsAsync(Guid conversationId, int limit, CancellationToken ct) =>
+        QueryAsync("""
+            SELECT a.message_id, a.name, a.media_type, a.content FROM attachments a JOIN messages m ON m.id = a.message_id
+            WHERE m.conversation_id = $1 ORDER BY a.message_id DESC, a.position LIMIT $2
+            """,
+            r => (r.GetInt64(0), new Attachment(r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2), r.GetFieldValue<byte[]>(3))), ct, conversationId, limit);
+
+    // ---- Summaries ----
+
+    /// <summary>The summary of the older part of a chat, and the last message it covers.</summary>
+    public async Task<(string Text, long Until)> GetSummaryAsync(Guid conversationId, CancellationToken ct) =>
+        (await QueryAsync("SELECT summary, summarized_until FROM conversations WHERE id = $1", r => (r.GetString(0), r.GetInt64(1)), ct, conversationId))
+            .FirstOrDefault(("", 0L));
+
+    /// <summary>Does nothing when another summary was saved meanwhile.</summary>
+    public Task SaveSummaryAsync(Guid conversationId, long oldUntil, long until, string summary, CancellationToken ct) =>
+        ExecuteAsync("UPDATE conversations SET summary = $4, summarized_until = $3 WHERE id = $1 AND summarized_until = $2", ct, conversationId, oldUntil, until, summary);
 
     /// <summary>Finds the user's own chats by title or by anything said in them.</summary>
     public Task<List<SearchHit>> SearchConversationsAsync(Guid ownerId, string text, CancellationToken ct)

@@ -14,7 +14,8 @@ namespace SimpleNetAgent.Api;
 /// </summary>
 public static class ChatApi
 {
-    private const int HistoryLimit = 20;
+    private const int GuestHistory = 20;
+    private const int MaxEarlierFiles = 10;
     private const int GuestMessageLength = 4000;
 
     public sealed record ChatInput(Guid AgentId, Guid? ConversationId, string? Message, Attachments.Input[]? Attachments);
@@ -22,7 +23,7 @@ public static class ChatApi
     public sealed record GuestInput(Guid AgentId, GuestMessage[]? Messages);
 
     /// <summary>What a reply needs, so that endpoints can ask for it as a single service.</summary>
-    public sealed record Services(Store Store, AgentBuilder Builder, ChatClients Clients, ChatTitles Titles, ILogger<Services> Log);
+    public sealed record Services(Store Store, AgentBuilder Builder, ChatClients Clients, ChatTitles Titles, ChatMemory Memory, ILogger<Services> Log);
 
     public static void MapChatApi(this IEndpointRouteBuilder app)
     {
@@ -61,11 +62,19 @@ public static class ChatApi
         }
 
         var conversationId = input.ConversationId ?? Guid.NewGuid();
-        var history = input.ConversationId is null ? [] : await store.ListMessagesAsync(conversationId, HistoryLimit, ct);
-        var earlier = (await store.ListAttachmentsAsync([.. history.Where(m => m.Attachments.Length > 0).Select(m => m.Id)], ct)).ToLookup(a => a.MessageId, a => a.File);
+        var (summary, until) = await store.GetSummaryAsync(conversationId, ct);
+        var history = await store.ListMessagesAsync(conversationId, ChatMemory.MaxMessages, ct, after: until);
+        var earlier = await store.ListAttachmentsAsync(conversationId, MaxEarlierFiles, ct);
+        List<(string, string, IReadOnlyList<Attachment>)> turns = [];
+        if (summary.Length > 0)
+        {
+            turns.Add(("user", $"These are the notes of the earlier part of our chat:\n{summary}", [.. earlier.Where(a => a.MessageId <= until).Select(a => a.File)]));
+            turns.Add(("assistant", "Thank you, I will keep them in mind.", []));
+        }
+        turns.AddRange(history.Select(m => (m.Role, m.Content, (IReadOnlyList<Attachment>)[.. earlier.Where(a => a.MessageId == m.Id).Select(a => a.File)])));
+        turns.Add(("user", question, files));
         var limit = await services.Clients.AttachedCharactersAsync(agent, ct);
-        var (messages, shortened) = Attachments.Combine(
-            [.. history.Select(m => (m.Role, m.Content, (IReadOnlyList<Attachment>)[.. earlier[m.Id]])), ("user", question, files)], limit);
+        var (messages, shortened) = Attachments.Combine(turns, limit);
         string[] warnings = shortened ? [$"The attached text is too long for this model. It only reads the first {limit:N0} characters."] : [];
 
         return await ReplyAsync(agent, user, messages, warnings, http, services, async (answer, thoughts) =>
@@ -73,6 +82,7 @@ public static class ChatApi
             if (input.ConversationId is null)
                 await store.CreateConversationAsync(conversationId, agent.Id, user.Id, ChatTitles.FromQuestion(question), ct);
             var messageId = await store.AddTurnAsync(conversationId, question, answer, thoughts, files, ct);
+            services.Memory.CondenseLater(agent, conversationId, user.Id);
             return new { conversationId, messageId };
         }, ct);
     }
@@ -85,7 +95,7 @@ public static class ChatApi
             || await store.FindAgentAsync(chat.AgentId, ct) is not { } agent || !user.CanUse(agent))
             return Results.NotFound();
 
-        if (await store.ListMessagesAsync(id, HistoryLimit, ct) is [{ Role: "user" } question, { Role: "assistant" } answer]
+        if (await store.ListMessagesAsync(id, 3, ct) is [{ Role: "user" } question, { Role: "assistant" } answer]
             && chat.Title == ChatTitles.FromQuestion(question.Content))
         {
             var meter = new UsageMeter();
@@ -109,9 +119,9 @@ public static class ChatApi
     private static async Task<IResult> GuestChatAsync(GuestInput input, HttpContext http, Services services, CancellationToken ct)
     {
         var messages = input.Messages ?? [];
-        if (messages.Length is 0 or > HistoryLimit || messages[^1].Role != "user"
+        if (messages.Length is 0 or > GuestHistory || messages[^1].Role != "user"
             || messages.Any(m => m.Role is not ("user" or "assistant") || string.IsNullOrWhiteSpace(m.Content) || m.Content.Length > GuestMessageLength))
-            return Results.Problem($"Send at most {HistoryLimit} messages of at most {GuestMessageLength:N0} characters, ending with a question.", statusCode: 400);
+            return Results.Problem($"Send at most {GuestHistory} messages of at most {GuestMessageLength:N0} characters, ending with a question.", statusCode: 400);
         if (await services.Store.FindAgentAsync(input.AgentId, ct) is not { } agent || !CurrentUser.Guest.CanUse(agent))
             return Results.NotFound();
 

@@ -21,6 +21,7 @@ builder.Services.AddSingleton<ToolBox>();
 builder.Services.AddSingleton<McpConnector>();
 builder.Services.AddSingleton<AgentBuilder>();
 builder.Services.AddSingleton<ChatTitles>();
+builder.Services.AddSingleton<ChatMemory>();
 builder.Services.AddSingleton<ChatApi.Services>();
 builder.Services.AddAccounts(builder.Configuration);
 builder.Services.AddProblemDetails();
