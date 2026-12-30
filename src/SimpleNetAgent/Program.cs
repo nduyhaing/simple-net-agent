@@ -1,0 +1,30 @@
+using Npgsql;
+using SimpleNetAgent.Agents;
+using SimpleNetAgent.Api;
+using SimpleNetAgent.Data;
+using SimpleNetAgent.Knowledge;
+using SimpleNetAgent.Llm;
+
+var builder = WebApplication.CreateBuilder(args);
+
+var postgres = builder.Configuration.GetConnectionString("Postgres");
+if (string.IsNullOrWhiteSpace(postgres))
+    throw new InvalidOperationException("ConnectionStrings:Postgres is not set.");
+
+builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres));
+builder.Services.AddSingleton<Store>();
+builder.Services.AddLlm(builder.Configuration);
+builder.Services.AddSingleton<KnowledgeBase>();
+builder.Services.AddSingleton<AgentBuilder>();
+builder.Services.AddProblemDetails();
+
+var app = builder.Build();
+await app.Services.GetRequiredService<Store>().InitializeAsync();
+
+app.UseExceptionHandler();
+app.UseDefaultFiles();
+app.UseStaticFiles();
+app.MapGet("/healthz", () => "ok");
+app.MapAgentApi();
+app.MapChatApi();
+app.Run();

@@ -1,0 +1,41 @@
+name: simple-net-agent
+
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${APP_PORT:-5080}:8080" # This computer only: the app has no sign-in.
+    environment:
+      ConnectionStrings__Postgres: Host=db;Database=agent;Username=agent;Password=${POSTGRES_PASSWORD}
+      Llm__Provider: ${LLM_PROVIDER:-ollama}
+      Llm__Ollama__BaseUrl: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      Llm__Ollama__ChatModel: ${OLLAMA_CHAT_MODEL:-qwen3.5:2b}
+      Llm__Ollama__EmbeddingModel: ${OLLAMA_EMBEDDING_MODEL:-qwen3-embedding:0.6b}
+      Llm__Azure__Endpoint: ${AZURE_OPENAI_ENDPOINT:-}
+      Llm__Azure__ApiKey: ${AZURE_OPENAI_API_KEY:-}
+      Llm__Azure__ChatDeployment: ${AZURE_OPENAI_CHAT_DEPLOYMENT:-}
+      Llm__Azure__EmbeddingDeployment: ${AZURE_OPENAI_EMBEDDING_DEPLOYMENT:-}
+
+  db:
+    image: pgvector/pgvector:0.8.2-pg17-trixie
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: agent
+      POSTGRES_USER: agent
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run start.ps1, or set it in .env}
+    ports:
+      - "127.0.0.1:${DB_PORT:-5433}:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U agent"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  db-data:

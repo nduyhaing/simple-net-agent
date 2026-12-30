@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Simple Net Agent</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <aside>
+    <h1>Simple Net Agent</h1>
+    <label for="agent">Agent</label>
+    <select id="agent"></select>
+    <div class="row">
+      <button id="edit-agent" type="button">Edit</button>
+      <button id="new-agent" type="button">New agent</button>
+    </div>
+
+    <button id="new-chat" type="button" class="primary">New chat</button>
+    <h2>Chats</h2>
+    <ul id="chats"></ul>
+
+    <h2>Documents</h2>
+    <ul id="documents"></ul>
+    <label class="button" for="upload">Add text files</label>
+    <input id="upload" type="file" multiple accept=".txt,.md,.csv,.json,.html,.xml,.log">
+    <p id="model"></p>
+  </aside>
+
+  <main>
+    <div id="messages" aria-live="polite"></div>
+    <p id="notice" role="alert" hidden></p>
+    <form id="composer">
+      <textarea id="input" rows="2" placeholder="Ask something. Enter sends, Shift+Enter adds a line." aria-label="Message"></textarea>
+      <button id="send" class="primary">Send</button>
+    </form>
+  </main>
+
+  <dialog id="agent-dialog">
+    <form id="agent-form" method="dialog">
+      <h2 id="agent-dialog-title"></h2>
+      <label>Name <input name="name" required maxlength="100"></label>
+      <label>Description <input name="description" maxlength="300" placeholder="Tells other agents when to ask this one"></label>
+      <label>Instructions <textarea name="instructions" rows="6"></textarea></label>
+      <fieldset><legend>Tools</legend><div id="tools"></div></fieldset>
+      <fieldset><legend>Can ask these agents</legend><div id="helpers"></div></fieldset>
+      <div class="row">
+        <button id="delete-agent" type="button" class="danger">Delete agent</button>
+        <span class="spacer"></span>
+        <button id="cancel-agent" type="button">Cancel</button>
+        <button class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

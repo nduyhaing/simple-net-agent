@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/SimpleNetAgent/SimpleNetAgent.csproj" />
+  <Project Path="tests/SimpleNetAgent.Tests/SimpleNetAgent.Tests.csproj" />
+</Solution>
