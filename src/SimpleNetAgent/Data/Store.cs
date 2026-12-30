@@ -54,6 +54,7 @@ public sealed partial class Store(NpgsqlDataSource db)
         await ExecuteAsync(McpSchema, ct);
         await ExecuteAsync(SkillSchema, ct);
         await ExecuteAsync(ConversationSchema, ct);
+        await ExecuteAsync(UsageSchema, ct);
         await ExecuteAsync("""
             INSERT INTO agents (id, name, description, instructions, tools, helpers)
             SELECT $1, 'Assistant', 'General purpose assistant',

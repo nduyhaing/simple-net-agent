@@ -10,6 +10,7 @@ namespace SimpleNetAgent.Auth;
 public static class AuthRegistration
 {
     public const string SignInLimit = "sign-in";
+    public const string GuestLimit = "guest";
 
     public static void AddAccounts(this IServiceCollection services, IConfiguration configuration)
     {
@@ -37,6 +38,13 @@ public static class AuthRegistration
         services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            var perMinute = configuration.GetValue("Guests:RepliesPerMinute", 5);
+            var perDay = configuration.GetValue("Guests:RepliesPerDay", 200);
+            options.AddPolicy(GuestLimit, http => RateLimitPartition.Get(
+                http.Connection.RemoteIpAddress?.ToString() ?? "",
+                _ => RateLimiter.CreateChained(
+                    new FixedWindowRateLimiter(new() { PermitLimit = perMinute, Window = TimeSpan.FromMinutes(1) }),
+                    new FixedWindowRateLimiter(new() { PermitLimit = perDay, Window = TimeSpan.FromDays(1) }))));
             options.AddPolicy(SignInLimit, http => RateLimitPartition.GetFixedWindowLimiter(
                 http.Connection.RemoteIpAddress?.ToString() ?? "",
                 _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1) }));

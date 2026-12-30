@@ -16,6 +16,7 @@
       <label>Password <input name="password" type="password" required maxlength="200"></label>
       <p id="gate-error" class="error" role="alert" hidden></p>
       <button id="gate-button" class="primary"></button>
+      <button id="enter-as-guest" type="button" hidden>Continue without an account</button>
     </form>
   </section>
 
@@ -29,9 +30,12 @@
     </div>
 
     <button id="new-chat" type="button" class="primary">New chat</button>
+    <p id="guest-note" hidden>You are a guest. Your chat is not saved. <button id="guest-sign-in" type="button">Sign in</button></p>
+    <div data-member>
     <h2>Chats</h2>
     <input id="search" type="search" maxlength="200" placeholder="Search all chats" aria-label="Search all chats">
     <ul id="chats"></ul>
+    </div>
 
     <div data-admin>
     <h2>Documents</h2>
@@ -42,17 +46,26 @@
     <input id="upload" type="file" multiple accept=".pdf,.docx,.txt,.md,.csv,.json,.html,.xml,.log">
     </div>
 
+    <div data-admin>
+    <h2>Administration</h2>
+    <div class="row">
+      <button id="open-providers" type="button">Models</button>
+      <button id="open-mcp" type="button">MCP</button>
+      <button id="open-skills" type="button">Skills</button>
+      <button id="open-users" type="button">Users</button>
+      <button id="open-stats" type="button">Statistics</button>
+    </div>
+    </div>
+
+    <div data-member>
     <h2 id="me"></h2>
     <div class="row">
-      <button id="open-providers" type="button" data-admin>Models</button>
-      <button id="open-mcp" type="button" data-admin>MCP</button>
-      <button id="open-skills" type="button" data-admin>Skills</button>
-      <button id="open-users" type="button" data-admin>Users</button>
       <button id="open-preferences" type="button">Preferences</button>
       <button id="open-password" type="button">Password</button>
       <button id="sign-out" type="button">Sign out</button>
     </div>
     <p id="model"></p>
+    </div>
   </aside>
 
   <main hidden>
@@ -84,6 +97,7 @@
       <label>Who can use it
         <select name="access">
           <option value="members">Everyone who signs in</option>
+          <option value="public">Everyone, also without an account</option>
           <option value="roles">Only people with these roles</option>
         </select>
       </label>
@@ -208,6 +222,24 @@
         <button class="primary">Save</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="stats-dialog">
+    <h2>Statistics</h2>
+    <label>Period
+      <select id="stats-days">
+        <option value="7">Last 7 days</option>
+        <option value="30" selected>Last 30 days</option>
+        <option value="365">Last year</option>
+      </select>
+    </label>
+    <div id="stats"></div>
+    <h2>Ratings</h2>
+    <ul id="feedback"></ul>
+    <div class="row">
+      <span class="spacer"></span>
+      <button id="close-stats" type="button">Close</button>
+    </div>
   </dialog>
 
   <dialog id="password-dialog">

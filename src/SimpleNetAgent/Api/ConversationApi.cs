@@ -53,6 +53,18 @@ public static class ConversationApi
 
         app.MapGet("/api/feedback", (Store store, CancellationToken ct) => store.ListFeedbackAsync(ct)).RequireAuthorization(CurrentUser.AdminPolicy);
 
+        app.MapGet("/api/stats", async (int? days, Store store, CancellationToken ct) =>
+        {
+            var range = Math.Clamp(days ?? 30, 1, 365);
+            return new
+            {
+                ByDay = await store.UsageByDayAsync(range, ct),
+                ByAgent = await store.UsageByAgentAsync(range, ct),
+                ByUser = await store.UsageByUserAsync(range, ct),
+                ByModel = await store.UsageByModelAsync(range, ct),
+            };
+        }).RequireAuthorization(CurrentUser.AdminPolicy);
+
         chats.MapGet("/{id:guid}/shares", (Guid id, CurrentUser user, Store store, CancellationToken ct) =>
             WithOwnAsync(id, user, store, ct, async _ => Results.Ok(await store.ListSharesAsync(id, ct))));
 

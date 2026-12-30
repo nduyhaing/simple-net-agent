@@ -10,9 +10,15 @@ public sealed record CurrentUser(Guid Id, string Name, bool IsAdmin, string[] Ro
     private const string AdminClaim = "admin";
     private const string StampClaim = "stamp";
 
+    /// <summary>Anyone without an account.</summary>
+    public static CurrentUser Guest { get; } = new(Guid.Empty, "Guest", false, []);
+
+    public bool IsGuest => Id == Guid.Empty;
+
     public bool CanUse(AgentRecord agent) => IsAdmin || agent.Access switch
     {
-        AgentAccess.Members => true,
+        AgentAccess.Public => true,
+        AgentAccess.Members => !IsGuest,
         AgentAccess.Roles => agent.Roles.Intersect(Roles, StringComparer.OrdinalIgnoreCase).Any(),
         _ => false,
     };
@@ -51,5 +57,8 @@ public static class AgentAccess
     /// <summary>Users holding at least one of the agent's roles.</summary>
     public const string Roles = "roles";
 
-    public static bool IsValid(string access) => access is Members or Roles;
+    /// <summary>Everybody, also without an account.</summary>
+    public const string Public = "public";
+
+    public static bool IsValid(string access) => access is Members or Roles or Public;
 }

@@ -15,13 +15,13 @@ public sealed class ChatClients(Store store, LlmConnection fallback, IDataProtec
 
     public string Protect(string key) => _protector.Protect(key);
 
-    public async Task<IChatClient> ForAgentAsync(AgentRecord agent, CancellationToken ct)
+    public async Task<IChatClient> ForAgentAsync(AgentRecord agent, UsageMeter meter, CancellationToken ct)
     {
         if (agent.ProviderId is not { } id)
-            return Build(Connect(fallback.Endpoint, fallback.ApiKey), fallback.ChatModel, fallback.Provider == "ollama", agent.Temperature);
+            return Build(Connect(fallback.Endpoint, fallback.ApiKey), fallback.ChatModel, fallback.Provider == "ollama", agent.Temperature, meter);
 
         var provider = await store.FindProviderAsync(id, ct) ?? throw new InvalidOperationException($"Provider {id} no longer exists.");
-        return Build(Connect(provider), agent.Model ?? provider.Models[0], provider.Kind == "ollama", agent.Temperature);
+        return Build(Connect(provider), agent.Model ?? provider.Models[0], provider.Kind == "ollama", agent.Temperature, meter);
     }
 
     public async Task<string[]> ListModelsAsync(ProviderRecord provider, CancellationToken ct)
@@ -45,8 +45,8 @@ public sealed class ChatClients(Store store, LlmConnection fallback, IDataProtec
             NetworkTimeout = TimeSpan.FromMinutes(5), // A CPU-only model can take minutes to load and answer.
         });
 
-    private static IChatClient Build(OpenAIClient client, string model, bool isOllama, float? temperature) =>
-        client.GetChatClient(model).AsIChatClient().AsBuilder().ConfigureOptions(options =>
+    private static IChatClient Build(OpenAIClient client, string model, bool isOllama, float? temperature, UsageMeter meter) =>
+        meter.Watch(client.GetChatClient(model).AsIChatClient(), model).AsBuilder().ConfigureOptions(options =>
         {
             options.Temperature = temperature;
             // Small local models spend most of their time "thinking"; skip that so replies stay usable.

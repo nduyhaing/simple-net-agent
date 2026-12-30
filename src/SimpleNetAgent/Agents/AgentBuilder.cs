@@ -26,7 +26,7 @@ public sealed class RunnableAgent : IAsyncDisposable
 public sealed class AgentBuilder(
     Store store, KnowledgeBase knowledge, ChatClients clients, LlmConnection llm, ToolBox toolBox, McpConnector mcp, ILogger<AgentBuilder> log)
 {
-    public async Task<RunnableAgent> BuildAsync(AgentRecord agent, CurrentUser user, CancellationToken ct)
+    public async Task<RunnableAgent> BuildAsync(AgentRecord agent, CurrentUser user, UsageMeter meter, CancellationToken ct)
     {
         var result = new RunnableAgent();
         try
@@ -38,7 +38,7 @@ public sealed class AgentBuilder(
                 if (await store.FindAgentAsync(helperId, ct) is not { } helper || !user.CanUse(helper))
                     continue;
                 // A helper gets its own tools but no helpers, so agents can never call each other in a loop.
-                var runnable = await CreateAsync(helper, await OwnToolsAsync(helper, result, ct), ct);
+                var runnable = await CreateAsync(helper, await OwnToolsAsync(helper, result, ct), meter, ct);
                 tools.Add(runnable.AsAIFunction(new AIFunctionFactoryOptions
                 {
                     Name = $"ask_helper_{++position}",
@@ -49,7 +49,7 @@ public sealed class AgentBuilder(
             result.Agent = await CreateAsync(preferences.Length == 0 ? agent : agent with
             {
                 Instructions = $"{agent.Instructions}\n\nThe user asks you to keep this in mind, as far as it fits the instructions above:\n{preferences}",
-            }, tools, ct);
+            }, tools, meter, ct);
             return result;
         }
         catch
@@ -92,7 +92,7 @@ public sealed class AgentBuilder(
     private async Task<List<SkillRecord>> SkillsOfAsync(AgentRecord agent, CancellationToken ct) =>
         agent.Skills is { Length: > 0 } chosen ? [.. (await store.ListSkillsAsync(ct)).Where(s => chosen.Contains(s.Id))] : [];
 
-    private async Task<ChatClientAgent> CreateAsync(AgentRecord agent, List<AITool> tools, CancellationToken ct)
+    private async Task<ChatClientAgent> CreateAsync(AgentRecord agent, List<AITool> tools, UsageMeter meter, CancellationToken ct)
     {
         var instructions = agent.Instructions;
         if (tools.Any(t => t.Name == ToolBox.SearchToolName))
@@ -101,7 +101,7 @@ public sealed class AgentBuilder(
         if (await SkillsOfAsync(agent, ct) is { Count: > 0 } skills)
             instructions += "\n\nYou have skills, which are instructions for certain tasks. When a request fits one, call load_skill "
                 + "with its name first and follow what it says.\n" + string.Join('\n', skills.Select(s => $"- {s.Name}: {s.Description}"));
-        var chatClient = await clients.ForAgentAsync(agent, ct);
+        var chatClient = await clients.ForAgentAsync(agent, meter, ct);
         return new ChatClientAgent(chatClient, name: agent.Name, instructions: instructions, description: agent.Description, tools: tools);
     }
 }

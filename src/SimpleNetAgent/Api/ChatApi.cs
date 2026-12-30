@@ -4,46 +4,89 @@ using Microsoft.Extensions.AI;
 using SimpleNetAgent.Agents;
 using SimpleNetAgent.Auth;
 using SimpleNetAgent.Data;
+using SimpleNetAgent.Llm;
 
 namespace SimpleNetAgent.Api;
 
+/// <summary>
+/// Streams replies as server-sent events: <c>warning</c>, <c>tool</c> and <c>text</c> as they happen,
+/// then <c>done</c> or <c>error</c>.
+/// </summary>
 public static class ChatApi
 {
     private const int HistoryLimit = 20;
+    private const int GuestMessageLength = 4000;
 
     public sealed record ChatInput(Guid AgentId, Guid? ConversationId, string? Message);
+    public sealed record GuestMessage(string? Role, string? Content);
+    public sealed record GuestInput(Guid AgentId, GuestMessage[]? Messages);
 
-    /// <summary>
-    /// Streams one reply as server-sent events: <c>warning</c>, <c>tool</c> and <c>text</c> as they happen,
-    /// then <c>done</c> (with the conversation id) or <c>error</c>.
-    /// </summary>
-    public static void MapChatApi(this IEndpointRouteBuilder app) => app.MapPost("/api/chat", ChatAsync).RequireAuthorization();
+    /// <summary>What a reply needs, so that endpoints can ask for it as a single service.</summary>
+    public sealed record Services(Store Store, AgentBuilder Builder, ILogger<Services> Log);
 
-    private static async Task<IResult> ChatAsync(
-        ChatInput input, CurrentUser user, HttpContext http, Store store, AgentBuilder builder, ILoggerFactory loggers, CancellationToken ct)
+    public static void MapChatApi(this IEndpointRouteBuilder app)
     {
+        app.MapPost("/api/chat", ChatAsync).RequireAuthorization();
+
+        app.MapGet("/api/guest/agents", async (Store store, CancellationToken ct) =>
+            (await store.ListAgentsAsync(ct)).Where(CurrentUser.Guest.CanUse).Select(a => new { a.Id, a.Name, a.Description }));
+
+        // Guests' chats are not stored: the browser keeps the conversation and sends it along each time.
+        app.MapPost("/api/guest/chat", GuestChatAsync).RequireRateLimiting(AuthRegistration.GuestLimit);
+    }
+
+    private static async Task<IResult> ChatAsync(ChatInput input, CurrentUser user, HttpContext http, Services services, CancellationToken ct)
+    {
+        var store = services.Store;
         var question = input.Message?.Trim();
         if (string.IsNullOrEmpty(question))
             return Results.Problem("The message is empty.", statusCode: 400);
-        if (await store.FindAgentAsync(input.AgentId, ct) is not { } record || !user.CanUse(record))
+        if (await store.FindAgentAsync(input.AgentId, ct) is not { } agent || !user.CanUse(agent))
             return Results.NotFound();
         if (input.ConversationId is { } existing
-            && (await store.FindConversationAsync(existing, ct) is not { } found || found.AgentId != record.Id || found.OwnerId != user.Id))
+            && (await store.FindConversationAsync(existing, ct) is not { } found || found.AgentId != agent.Id || found.OwnerId != user.Id))
             return Results.NotFound();
 
         var conversationId = input.ConversationId ?? Guid.NewGuid();
         var history = input.ConversationId is null ? [] : await store.ListMessagesAsync(conversationId, HistoryLimit, ct);
         List<ChatMessage> messages = [.. history.Select(m => new ChatMessage(new ChatRole(m.Role), m.Content)), new(ChatRole.User, question)];
 
+        return await ReplyAsync(agent, user, messages, http, services, async answer =>
+        {
+            if (input.ConversationId is null)
+                await store.CreateConversationAsync(conversationId, agent.Id, user.Id, TitleFrom(question), ct);
+            var messageId = await store.AddTurnAsync(conversationId, question, answer, ct);
+            return new { conversationId, messageId };
+        }, ct);
+    }
+
+    private static async Task<IResult> GuestChatAsync(GuestInput input, HttpContext http, Services services, CancellationToken ct)
+    {
+        var messages = input.Messages ?? [];
+        if (messages.Length is 0 or > HistoryLimit || messages[^1].Role != "user"
+            || messages.Any(m => m.Role is not ("user" or "assistant") || string.IsNullOrWhiteSpace(m.Content) || m.Content.Length > GuestMessageLength))
+            return Results.Problem($"Send at most {HistoryLimit} messages of at most {GuestMessageLength:N0} characters, ending with a question.", statusCode: 400);
+        if (await services.Store.FindAgentAsync(input.AgentId, ct) is not { } agent || !CurrentUser.Guest.CanUse(agent))
+            return Results.NotFound();
+
+        return await ReplyAsync(agent, CurrentUser.Guest, [.. messages.Select(m => new ChatMessage(new ChatRole(m.Role!), m.Content))],
+            http, services, _ => Task.FromResult<object>(new { }), ct);
+    }
+
+    private static async Task<IResult> ReplyAsync(AgentRecord agent, CurrentUser user, List<ChatMessage> messages, HttpContext http,
+        Services services, Func<string, Task<object>> save, CancellationToken ct)
+    {
         http.Response.ContentType = "text/event-stream";
         http.Response.Headers.CacheControl = "no-cache";
         await http.Response.StartAsync(ct);
 
+        var meter = new UsageMeter();
         try
         {
-            await using var runnable = await builder.BuildAsync(record, user, ct);
+            await using var runnable = await services.Builder.BuildAsync(agent, user, meter, ct);
             foreach (var message in runnable.Warnings)
                 await SendAsync("warning", new { message });
+
             var answer = new StringBuilder();
             await foreach (var update in runnable.Agent.RunStreamingAsync(messages, cancellationToken: ct))
             {
@@ -57,14 +100,9 @@ public static class ChatApi
             }
 
             if (answer.Length == 0)
-            {
                 await SendAsync("error", new { message = "The model returned an empty reply. Please try again." });
-                return Results.Empty;
-            }
-            if (input.ConversationId is null)
-                await store.CreateConversationAsync(conversationId, record.Id, user.Id, TitleFrom(question), ct);
-            var messageId = await store.AddTurnAsync(conversationId, question, answer.ToString(), ct);
-            await SendAsync("done", new { conversationId, messageId });
+            else
+                await SendAsync("done", await save(answer.ToString()));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -73,8 +111,13 @@ public static class ChatApi
         catch (Exception ex)
         {
             // The response has already started, so the failure has to travel inside the stream.
-            loggers.CreateLogger("Chat").LogError(ex, "Reply failed for agent {AgentId}", record.Id);
+            services.Log.LogError(ex, "Reply failed for agent {AgentId}", agent.Id);
             await SendAsync("error", new { message = "The model could not answer. Check the application log for the reason." });
+        }
+        finally
+        {
+            // Tokens were spent even when the reply failed or was stopped, so this does not depend on the request.
+            await SaveUsageAsync(agent, user, meter, services);
         }
         return Results.Empty;
 
@@ -82,6 +125,19 @@ public static class ChatApi
         {
             await http.Response.WriteAsync($"event: {type}\ndata: {JsonSerializer.Serialize(data, JsonSerializerOptions.Web)}\n\n", ct);
             await http.Response.Body.FlushAsync(ct);
+        }
+    }
+
+    private static async Task SaveUsageAsync(AgentRecord agent, CurrentUser user, UsageMeter meter, Services services)
+    {
+        try
+        {
+            foreach (var (model, tokens) in meter.Totals)
+                await services.Store.AddUsageAsync(user.IsGuest ? null : user.Id, agent.Id, model, tokens.Input, tokens.Output, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            services.Log.LogWarning(ex, "Saving the token use of agent {AgentId} failed", agent.Id);
         }
     }
 

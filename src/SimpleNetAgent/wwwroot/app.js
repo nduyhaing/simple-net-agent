@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-const state = { user: null, info: null, users: [], editingUserId: null, providers: [], editingProviderId: null, mcpServers: [], editingMcpId: null, skills: [], chats: [], agents: [], agentId: null, conversationId: null, editingId: null, reply: null };
+const state = { user: null, guest: false, guestChat: [], info: null, users: [], editingUserId: null, providers: [], editingProviderId: null, mcpServers: [], editingMcpId: null, skills: [], chats: [], agents: [], agentId: null, conversationId: null, editingId: null, reply: null };
 
 // ---- Helpers ----
 
@@ -32,7 +32,7 @@ function signedOut() {
 }
 
 async function problem(response) {
-  if (response.status === 429) return 'Too many attempts. Wait a minute and try again.';
+  if (response.status === 429) return 'Too many requests. Wait a minute and try again.';
   const details = await response.json().catch(() => null);
   return details?.detail ?? `The request failed (${response.status}).`;
 }
@@ -101,6 +101,7 @@ function addRating(message) {
 async function openChat(id) {
   state.reply?.abort();
   state.conversationId = id;
+  state.guestChat = [];
   const messages = id ? await api(`/api/conversations/${id}/messages`) : [];
   if (state.conversationId !== id) return; // Another chat was opened meanwhile.
   if (messages.length) {
@@ -142,10 +143,15 @@ async function send() {
   let finished = false;
 
   try {
-    const response = await fetch('/api/chat', {
+    const history = [...state.guestChat.slice(-19), { role: 'user', content: message }];
+    // A shortened history must still begin with a question.
+    if (history[0].role === 'assistant') history.shift();
+    const response = await fetch(state.guest ? '/api/guest/chat' : '/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ agentId: state.agentId, conversationId: state.conversationId, message }),
+      body: JSON.stringify(state.guest
+        ? { agentId: state.agentId, messages: history }
+        : { agentId: state.agentId, conversationId: state.conversationId, message }),
       signal: reply.signal,
     });
     if (response.status === 401) return signedOut();
@@ -167,7 +173,8 @@ async function send() {
         throw new Error(data.message);
       } else if (type === 'done') {
         finished = true;
-        state.conversationId = data.conversationId;
+        if (state.guest) state.guestChat = [...history, { role: 'assistant', content: answer.textContent.slice(0, 4000) }];
+        state.conversationId = data.conversationId ?? null;
         if (data.messageId) addRating({ id: data.messageId, rating: 0 });
       }
     }
@@ -207,6 +214,7 @@ function markCurrentChat() {
 }
 
 async function loadChats() {
+  if (state.guest) return;
   $('search').value = '';
   const chats = state.chats = await api(`/api/agents/${state.agentId}/conversations`);
   fillList($('chats'), chats, 'No chats yet', chat => {
@@ -254,7 +262,7 @@ async function loadShares() {
 }
 
 async function loadDocuments() {
-  if (!state.user.isAdmin) return;
+  if (!state.user?.isAdmin) return;
   const agentId = state.agentId;
   const documents = await api(`/api/agents/${agentId}/documents`);
   const folders = [...new Set(documents.map(d => d.folder))];
@@ -312,7 +320,7 @@ async function selectAgent(id) {
 }
 
 async function loadAgents(preferredId) {
-  state.agents = await api('/api/agents');
+  state.agents = await api(state.guest ? '/api/guest/agents' : '/api/agents');
   $('agent').replaceChildren(...state.agents.map(a => element('option', a.name, { value: a.id })));
   const next = state.agents.find(a => a.id === preferredId) ?? state.agents[0];
   $('send').disabled = !next;
@@ -554,7 +562,47 @@ function showGate(needsSetup) {
   });
 }
 
+// ---- Statistics ----
+
+async function loadStats() {
+  const [stats, feedback] = await Promise.all([api(`/api/stats?days=${$('stats-days').value}`), api('/api/feedback')]);
+  const table = (title, rows) => {
+    const node = element('table', '');
+    const line = (tag, cells) => {
+      const row = element('tr', '');
+      row.append(...cells.map(cell => element(tag, typeof cell === 'number' ? cell.toLocaleString() : cell)));
+      return row;
+    };
+    node.append(line('th', [title, 'Replies', 'Tokens in', 'Tokens out']),
+      ...rows.map(r => line('td', [r.name, r.replies, r.inputTokens, r.outputTokens])));
+    return node;
+  };
+  $('stats').replaceChildren(...(stats.byDay.length
+    ? [table('Agent', stats.byAgent), table('Person', stats.byUser), table('Model', stats.byModel), table('Day', stats.byDay)]
+    : [element('p', 'No replies in this period.')]));
+  fillList($('feedback'), feedback, 'No ratings yet', item => {
+    const row = element('li', '');
+    row.append(element('span', `${item.rating > 0 ? 'Good' : 'Bad'}, ${item.agent}, ${new Date(item.ratedAt).toLocaleDateString()}${item.comment && `: ${item.comment}`}`));
+    return row;
+  });
+}
+
+async function enterAsGuest() {
+  state.guest = true;
+  $('gate').hidden = true;
+  $('guest-note').hidden = false;
+  for (const node of document.querySelectorAll('[data-admin], [data-member]')) node.hidden = true;
+  for (const node of document.querySelectorAll('aside, main')) node.hidden = false;
+  await loadAgents();
+}
+
 // ---- Start ----
+
+$('open-stats').onclick = guard(async () => { await loadStats(); $('stats-dialog').showModal(); });
+$('stats-days').onchange = guard(loadStats);
+$('close-stats').onclick = () => $('stats-dialog').close();
+$('enter-as-guest').onclick = guard(enterAsGuest);
+$('guest-sign-in').onclick = () => location.reload();
 
 $('sign-out').onclick = guard(async () => { await api('/api/logout', 'POST'); signedOut(); });
 $('open-users').onclick = guard(async () => { await loadUsers(); editUser(null); $('users-dialog').showModal(); });
@@ -650,7 +698,11 @@ $('upload').onchange = guard(upload);
 
 guard(async () => {
   const session = await api('/api/session');
-  if (!session.user) return showGate(session.needsSetup);
+  if (!session.user) {
+    showGate(session.needsSetup);
+    $('enter-as-guest').hidden = session.needsSetup || !(await api('/api/guest/agents')).length;
+    return;
+  }
   state.user = session.user;
   $('me').textContent = session.user.name;
   for (const node of document.querySelectorAll('[data-admin]')) node.hidden = !session.user.isAdmin;

@@ -21,6 +21,13 @@ public class AccessTests
         Assert.Equal(expected, user.CanUse(agent));
     }
 
+    [Theory]
+    [InlineData("public", true)]
+    [InlineData("members", false)]
+    [InlineData("roles", false)]
+    public void Guests_only_get_public_agents(string access, bool expected) =>
+        Assert.Equal(expected, CurrentUser.Guest.CanUse(new AgentRecord(Guid.NewGuid(), "a", "", "", [], [], access, [])));
+
     [Fact]
     public void A_user_survives_the_trip_through_the_cookie()
     {
