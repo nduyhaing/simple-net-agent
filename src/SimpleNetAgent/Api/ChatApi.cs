@@ -151,6 +151,21 @@ public static class ChatApi
                 }
             }
 
+            // Small models sometimes stop after thinking. Asking for the conclusion is safer than starting over,
+            // which would use the tools a second time.
+            if (answer.Length == 0 && thoughts.Length > 0)
+            {
+                using var client = await services.Clients.ForAgentAsync(agent with { Thinking = false }, meter, ct);
+                List<ChatMessage> conclude = [new(ChatRole.System, agent.Instructions), .. messages, new(ChatRole.Assistant, thoughts.ToString()),
+                    new(ChatRole.User, "Those were your thoughts, which I cannot see. Now give me the answer to my question.")];
+                await foreach (var update in client.GetStreamingResponseAsync(conclude, cancellationToken: ct))
+                {
+                    if (update.Text.Length == 0) continue;
+                    answer.Append(update.Text);
+                    await SendAsync("text", new { update.Text });
+                }
+            }
+
             if (answer.Length == 0)
                 await SendAsync("error", new { message = "The model returned an empty reply. Please try again." });
             else
