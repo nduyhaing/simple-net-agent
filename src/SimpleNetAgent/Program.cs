@@ -1,6 +1,7 @@
 using Npgsql;
 using SimpleNetAgent.Agents;
 using SimpleNetAgent.Api;
+using SimpleNetAgent.Auth;
 using SimpleNetAgent.Data;
 using SimpleNetAgent.Knowledge;
 using SimpleNetAgent.Llm;
@@ -16,6 +17,7 @@ builder.Services.AddSingleton<Store>();
 builder.Services.AddLlm(builder.Configuration);
 builder.Services.AddSingleton<KnowledgeBase>();
 builder.Services.AddSingleton<AgentBuilder>();
+builder.Services.AddAccounts(builder.Configuration);
 builder.Services.AddProblemDetails();
 
 var app = builder.Build();
@@ -24,7 +26,11 @@ await app.Services.GetRequiredService<Store>().InitializeAsync();
 app.UseExceptionHandler();
 app.UseDefaultFiles();
 app.UseStaticFiles();
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseRateLimiter();
 app.MapGet("/healthz", () => "ok");
+app.MapAccountApi();
 app.MapAgentApi();
 app.MapChatApi();
 app.Run();

@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 using SimpleNetAgent.Agents;
+using SimpleNetAgent.Auth;
 using SimpleNetAgent.Data;
 
 namespace SimpleNetAgent.Api;
@@ -16,17 +17,18 @@ public static class ChatApi
     /// Streams one reply as server-sent events: <c>tool</c> and <c>text</c> as they happen,
     /// then <c>done</c> (with the conversation id) or <c>error</c>.
     /// </summary>
-    public static void MapChatApi(this IEndpointRouteBuilder app) => app.MapPost("/api/chat", ChatAsync);
+    public static void MapChatApi(this IEndpointRouteBuilder app) => app.MapPost("/api/chat", ChatAsync).RequireAuthorization();
 
     private static async Task<IResult> ChatAsync(
-        ChatInput input, HttpContext http, Store store, AgentBuilder builder, ILoggerFactory loggers, CancellationToken ct)
+        ChatInput input, CurrentUser user, HttpContext http, Store store, AgentBuilder builder, ILoggerFactory loggers, CancellationToken ct)
     {
         var question = input.Message?.Trim();
         if (string.IsNullOrEmpty(question))
             return Results.Problem("The message is empty.", statusCode: 400);
-        if (await store.FindAgentAsync(input.AgentId, ct) is not { } record)
+        if (await store.FindAgentAsync(input.AgentId, ct) is not { } record || !user.CanUse(record))
             return Results.NotFound();
-        if (input.ConversationId is { } existing && (await store.FindConversationAsync(existing, ct))?.AgentId != record.Id)
+        if (input.ConversationId is { } existing
+            && (await store.FindConversationAsync(existing, ct) is not { } found || found.AgentId != record.Id || found.OwnerId != user.Id))
             return Results.NotFound();
 
         var conversationId = input.ConversationId ?? Guid.NewGuid();
@@ -39,7 +41,7 @@ public static class ChatApi
 
         try
         {
-            var agent = await builder.BuildAsync(record, ct);
+            var agent = await builder.BuildAsync(record, user, ct);
             var answer = new StringBuilder();
             await foreach (var update in agent.RunStreamingAsync(messages, cancellationToken: ct))
             {
@@ -58,7 +60,7 @@ public static class ChatApi
                 return Results.Empty;
             }
             if (input.ConversationId is null)
-                await store.CreateConversationAsync(conversationId, record.Id, TitleFrom(question), ct);
+                await store.CreateConversationAsync(conversationId, record.Id, user.Id, TitleFrom(question), ct);
             await store.AddTurnAsync(conversationId, question, answer.ToString(), ct);
             await SendAsync("done", new { conversationId });
         }

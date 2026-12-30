@@ -1,0 +1,89 @@
+using Npgsql;
+
+namespace SimpleNetAgent.Data;
+
+/// <param name="Stamp">Changes with the password, which signs out every older session.</param>
+public sealed record UserRecord(Guid Id, string Name, string PasswordHash, bool IsAdmin, string[] Roles, bool Disabled, Guid Stamp, DateTime CreatedAt);
+
+public sealed partial class Store
+{
+    private const string UserSchema = """
+        CREATE TABLE IF NOT EXISTS users (
+            id uuid PRIMARY KEY,
+            name text NOT NULL,
+            password_hash text NOT NULL,
+            is_admin boolean NOT NULL,
+            roles text[] NOT NULL,
+            disabled boolean NOT NULL DEFAULT false,
+            stamp uuid NOT NULL,
+            created_at timestamptz NOT NULL DEFAULT now());
+        CREATE UNIQUE INDEX IF NOT EXISTS users_by_name ON users (lower(name));
+        ALTER TABLE agents ADD COLUMN IF NOT EXISTS access text NOT NULL DEFAULT 'members';
+        ALTER TABLE agents ADD COLUMN IF NOT EXISTS roles text[] NOT NULL DEFAULT '{}';
+        ALTER TABLE conversations ADD COLUMN IF NOT EXISTS owner_id uuid REFERENCES users ON DELETE CASCADE;
+        CREATE INDEX IF NOT EXISTS conversations_by_owner ON conversations (owner_id, updated_at DESC);
+        """;
+
+    private const string UserColumns = "id, name, password_hash, is_admin, roles, disabled, stamp, created_at";
+
+    public async Task<bool> HasUsersAsync(CancellationToken ct) =>
+        (await QueryAsync("SELECT EXISTS (SELECT 1 FROM users)", r => r.GetBoolean(0), ct))[0];
+
+    public Task<List<UserRecord>> ListUsersAsync(CancellationToken ct) =>
+        QueryAsync($"SELECT {UserColumns} FROM users ORDER BY lower(name)", ReadUser, ct);
+
+    public async Task<UserRecord?> FindUserAsync(Guid id, CancellationToken ct) =>
+        (await QueryAsync($"SELECT {UserColumns} FROM users WHERE id = $1", ReadUser, ct, id)).FirstOrDefault();
+
+    public async Task<UserRecord?> FindUserByNameAsync(string name, CancellationToken ct) =>
+        (await QueryAsync($"SELECT {UserColumns} FROM users WHERE lower(name) = lower($1)", ReadUser, ct, name)).FirstOrDefault();
+
+    /// <summary>
+    /// Creates the first administrator and hands over chats from before accounts existed.
+    /// Returns false when somebody else got there first; the table lock makes that check safe.
+    /// </summary>
+    public async Task<bool> CreateFirstAdminAsync(UserRecord user, CancellationToken ct)
+    {
+        await using var connection = await db.OpenConnectionAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+        await RunAsync("LOCK TABLE users IN EXCLUSIVE MODE");
+        var created = await RunAsync("""
+            INSERT INTO users (id, name, password_hash, is_admin, roles, stamp)
+            SELECT $1, $2, $3, true, '{}', $4 WHERE NOT EXISTS (SELECT 1 FROM users)
+            """, user.Id, user.Name, user.PasswordHash, user.Stamp) == 1;
+        if (created)
+            await RunAsync("UPDATE conversations SET owner_id = $1 WHERE owner_id IS NULL", user.Id);
+        await transaction.CommitAsync(ct);
+        return created;
+
+        async Task<int> RunAsync(string sql, params object[] args)
+        {
+            await using var command = Command(sql, args);
+            command.Connection = connection;
+            return await command.ExecuteNonQueryAsync(ct);
+        }
+    }
+
+    /// <summary>Returns false when the name is taken.</summary>
+    public async Task<bool> SaveUserAsync(UserRecord u, CancellationToken ct)
+    {
+        try
+        {
+            await ExecuteAsync("""
+                INSERT INTO users (id, name, password_hash, is_admin, roles, disabled, stamp) VALUES ($1, $2, $3, $4, $5, $6, $7)
+                ON CONFLICT (id) DO UPDATE SET name = $2, password_hash = $3, is_admin = $4, roles = $5, disabled = $6, stamp = $7
+                """, ct, u.Id, u.Name, u.PasswordHash, u.IsAdmin, u.Roles, u.Disabled, u.Stamp);
+            return true;
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+        {
+            return false;
+        }
+    }
+
+    public async Task<bool> DeleteUserAsync(Guid id, CancellationToken ct) =>
+        await ExecuteAsync("DELETE FROM users WHERE id = $1", ct, id) > 0;
+
+    private static UserRecord ReadUser(NpgsqlDataReader r) => new(
+        r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetBoolean(3), r.GetFieldValue<string[]>(4), r.GetBoolean(5), r.GetGuid(6), r.GetDateTime(7));
+}

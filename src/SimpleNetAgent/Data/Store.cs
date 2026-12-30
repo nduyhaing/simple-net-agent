@@ -4,7 +4,7 @@ using Npgsql;
 namespace SimpleNetAgent.Data;
 
 /// <summary>All SQL lives here. Postgres holds agents, chats and (through pgvector) document embeddings.</summary>
-public sealed class Store(NpgsqlDataSource db)
+public sealed partial class Store(NpgsqlDataSource db)
 {
     private const string Schema = """
         CREATE EXTENSION IF NOT EXISTS vector;
@@ -46,6 +46,7 @@ public sealed class Store(NpgsqlDataSource db)
     public async Task InitializeAsync(CancellationToken ct = default)
     {
         await ExecuteAsync(Schema, ct);
+        await ExecuteAsync(UserSchema, ct);
         await ExecuteAsync("""
             INSERT INTO agents (id, name, description, instructions, tools, helpers)
             SELECT $1, 'Assistant', 'General purpose assistant',
@@ -57,7 +58,7 @@ public sealed class Store(NpgsqlDataSource db)
 
     // ---- Agents ----
 
-    private const string AgentColumns = "id, name, description, instructions, tools, helpers";
+    private const string AgentColumns = "id, name, description, instructions, tools, helpers, access, roles";
 
     public Task<List<AgentRecord>> ListAgentsAsync(CancellationToken ct) =>
         QueryAsync($"SELECT {AgentColumns} FROM agents ORDER BY created_at, id", ReadAgent, ct);
@@ -66,24 +67,24 @@ public sealed class Store(NpgsqlDataSource db)
         (await QueryAsync($"SELECT {AgentColumns} FROM agents WHERE id = $1", ReadAgent, ct, id)).FirstOrDefault();
 
     public Task SaveAgentAsync(AgentRecord a, CancellationToken ct) => ExecuteAsync("""
-        INSERT INTO agents (id, name, description, instructions, tools, helpers) VALUES ($1, $2, $3, $4, $5, $6)
-        ON CONFLICT (id) DO UPDATE SET name = $2, description = $3, instructions = $4, tools = $5, helpers = $6
-        """, ct, a.Id, a.Name, a.Description, a.Instructions, a.Tools, a.Helpers);
+        INSERT INTO agents (id, name, description, instructions, tools, helpers, access, roles) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        ON CONFLICT (id) DO UPDATE SET name = $2, description = $3, instructions = $4, tools = $5, helpers = $6, access = $7, roles = $8
+        """, ct, a.Id, a.Name, a.Description, a.Instructions, a.Tools, a.Helpers, a.Access, a.Roles);
 
     public async Task<bool> DeleteAgentAsync(Guid id, CancellationToken ct) =>
         await ExecuteAsync("DELETE FROM agents WHERE id = $1", ct, id) > 0;
 
     // ---- Conversations ----
 
-    public Task<List<ConversationRecord>> ListConversationsAsync(Guid agentId, CancellationToken ct) =>
-        QueryAsync("SELECT id, agent_id, title, updated_at FROM conversations WHERE agent_id = $1 ORDER BY updated_at DESC LIMIT 100",
-            ReadConversation, ct, agentId);
+    public Task<List<ConversationRecord>> ListConversationsAsync(Guid agentId, Guid ownerId, CancellationToken ct) =>
+        QueryAsync("SELECT id, agent_id, owner_id, title, updated_at FROM conversations WHERE agent_id = $1 AND owner_id = $2 ORDER BY updated_at DESC LIMIT 100",
+            ReadConversation, ct, agentId, ownerId);
 
     public async Task<ConversationRecord?> FindConversationAsync(Guid id, CancellationToken ct) =>
-        (await QueryAsync("SELECT id, agent_id, title, updated_at FROM conversations WHERE id = $1", ReadConversation, ct, id)).FirstOrDefault();
+        (await QueryAsync("SELECT id, agent_id, owner_id, title, updated_at FROM conversations WHERE id = $1", ReadConversation, ct, id)).FirstOrDefault();
 
-    public Task CreateConversationAsync(Guid id, Guid agentId, string title, CancellationToken ct) =>
-        ExecuteAsync("INSERT INTO conversations (id, agent_id, title) VALUES ($1, $2, $3)", ct, id, agentId, title);
+    public Task CreateConversationAsync(Guid id, Guid agentId, Guid ownerId, string title, CancellationToken ct) =>
+        ExecuteAsync("INSERT INTO conversations (id, agent_id, owner_id, title) VALUES ($1, $2, $3, $4)", ct, id, agentId, ownerId, title);
 
     public async Task<bool> DeleteConversationAsync(Guid id, CancellationToken ct) =>
         await ExecuteAsync("DELETE FROM conversations WHERE id = $1", ct, id) > 0;
@@ -159,10 +160,10 @@ public sealed class Store(NpgsqlDataSource db)
         "[" + string.Join(',', vector.ToArray().Select(v => v.ToString("R", CultureInfo.InvariantCulture))) + "]";
 
     private static AgentRecord ReadAgent(NpgsqlDataReader r) =>
-        new(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetFieldValue<string[]>(4), r.GetFieldValue<Guid[]>(5));
+        new(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetFieldValue<string[]>(4), r.GetFieldValue<Guid[]>(5), r.GetString(6), r.GetFieldValue<string[]>(7));
 
     private static ConversationRecord ReadConversation(NpgsqlDataReader r) =>
-        new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetDateTime(3));
+        new(r.GetGuid(0), r.GetGuid(1), r.IsDBNull(2) ? null : r.GetGuid(2), r.GetString(3), r.GetDateTime(4));
 
     private static NpgsqlCommand Command(string sql, object[] args)
     {

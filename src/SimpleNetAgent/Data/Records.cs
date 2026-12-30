@@ -1,10 +1,10 @@
 namespace SimpleNetAgent.Data;
 
-public sealed record AgentRecord(Guid Id, string Name, string Description, string Instructions, string[] Tools, Guid[] Helpers);
+public sealed record AgentRecord(Guid Id, string Name, string Description, string Instructions, string[] Tools, Guid[] Helpers, string Access, string[] Roles);
 
-public sealed record AgentInput(string? Name, string? Description, string? Instructions, string[]? Tools, Guid[]? Helpers);
+public sealed record AgentInput(string? Name, string? Description, string? Instructions, string[]? Tools, Guid[]? Helpers, string? Access, string[]? Roles);
 
-public sealed record ConversationRecord(Guid Id, Guid AgentId, string Title, DateTime UpdatedAt);
+public sealed record ConversationRecord(Guid Id, Guid AgentId, Guid? OwnerId, string Title, DateTime UpdatedAt);
 
 public sealed record MessageRecord(string Role, string Content, DateTime CreatedAt);
 

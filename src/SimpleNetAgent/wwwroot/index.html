@@ -8,11 +8,22 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <aside>
+  <section id="gate" hidden>
+    <form id="gate-form">
+      <h1>Simple Net Agent</h1>
+      <p id="gate-text"></p>
+      <label>Name <input name="name" required maxlength="100" autocomplete="username"></label>
+      <label>Password <input name="password" type="password" required maxlength="200"></label>
+      <p id="gate-error" class="error" role="alert" hidden></p>
+      <button id="gate-button" class="primary"></button>
+    </form>
+  </section>
+
+  <aside hidden>
     <h1>Simple Net Agent</h1>
     <label for="agent">Agent</label>
     <select id="agent"></select>
-    <div class="row">
+    <div class="row" data-admin>
       <button id="edit-agent" type="button">Edit</button>
       <button id="new-agent" type="button">New agent</button>
     </div>
@@ -21,14 +32,23 @@
     <h2>Chats</h2>
     <ul id="chats"></ul>
 
+    <div data-admin>
     <h2>Documents</h2>
     <ul id="documents"></ul>
     <label class="button" for="upload">Add text files</label>
     <input id="upload" type="file" multiple accept=".txt,.md,.csv,.json,.html,.xml,.log">
+    </div>
+
+    <h2 id="me"></h2>
+    <div class="row">
+      <button id="open-users" type="button" data-admin>Users</button>
+      <button id="open-password" type="button">Password</button>
+      <button id="sign-out" type="button">Sign out</button>
+    </div>
     <p id="model"></p>
   </aside>
 
-  <main>
+  <main hidden>
     <div id="messages" aria-live="polite"></div>
     <p id="notice" role="alert" hidden></p>
     <form id="composer">
@@ -45,11 +65,53 @@
       <label>Instructions <textarea name="instructions" rows="6"></textarea></label>
       <fieldset><legend>Tools</legend><div id="tools"></div></fieldset>
       <fieldset><legend>Can ask these agents</legend><div id="helpers"></div></fieldset>
+      <label>Who can use it
+        <select name="access">
+          <option value="members">Everyone who signs in</option>
+          <option value="roles">Only people with these roles</option>
+        </select>
+      </label>
+      <label>Roles <input name="roles" placeholder="hr, finance"></label>
+      <p class="error" role="alert" hidden></p>
       <div class="row">
         <button id="delete-agent" type="button" class="danger">Delete agent</button>
         <span class="spacer"></span>
         <button id="cancel-agent" type="button">Cancel</button>
         <button class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="users-dialog">
+    <h2>Users</h2>
+    <ul id="users"></ul>
+    <form id="user-form">
+      <h2 id="user-title"></h2>
+      <label>Name <input name="name" required maxlength="100" autocomplete="off"></label>
+      <label>Password <input name="password" type="password" minlength="10" maxlength="200" autocomplete="new-password"></label>
+      <label>Roles <input name="roles" placeholder="hr, finance"></label>
+      <label><input name="isAdmin" type="checkbox"> Administrator</label>
+      <label><input name="disabled" type="checkbox"> Disabled</label>
+      <p class="error" role="alert" hidden></p>
+      <div class="row">
+        <button id="new-user" type="button">New user</button>
+        <span class="spacer"></span>
+        <button id="close-users" type="button">Close</button>
+        <button class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="password-dialog">
+    <form id="password-form">
+      <h2>Change password</h2>
+      <label>Current password <input name="current" type="password" required autocomplete="current-password"></label>
+      <label>New password <input name="new" type="password" required minlength="10" maxlength="200" autocomplete="new-password"></label>
+      <p class="error" role="alert" hidden></p>
+      <div class="row">
+        <span class="spacer"></span>
+        <button id="close-password" type="button">Cancel</button>
+        <button class="primary">Change password</button>
       </div>
     </form>
   </dialog>

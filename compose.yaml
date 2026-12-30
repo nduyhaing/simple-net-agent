@@ -8,7 +8,9 @@ services:
       db:
         condition: service_healthy
     ports:
-      - "127.0.0.1:${APP_PORT:-5080}:8080" # This computer only: the app has no sign-in.
+      - "127.0.0.1:${APP_PORT:-5080}:8080" # This computer only: the app serves plain HTTP.
+    volumes:
+      - app-keys:/keys # Keeps people signed in when the container is replaced.
     environment:
       ConnectionStrings__Postgres: Host=db;Database=agent;Username=agent;Password=${POSTGRES_PASSWORD}
       Llm__Provider: ${LLM_PROVIDER:-ollama}
@@ -38,4 +40,5 @@ services:
       retries: 20
 
 volumes:
+  app-keys:
   db-data:

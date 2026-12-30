@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-const state = { info: null, agents: [], agentId: null, conversationId: null, editingId: null, reply: null };
+const state = { user: null, info: null, users: [], editingUserId: null, agents: [], agentId: null, conversationId: null, editingId: null, reply: null };
 
 // ---- Helpers ----
 
@@ -9,11 +9,19 @@ async function api(path, method = 'GET', body) {
     headers: body ? { 'Content-Type': 'application/json' } : {},
     body: body && JSON.stringify(body),
   });
+  if (response.status === 401) return signedOut();
   if (!response.ok) throw new Error(await problem(response));
   return response.status === 204 ? null : response.json();
 }
 
+/** The session ended: reload to show the sign-in form. Never resolves, so callers do not carry on. */
+function signedOut() {
+  location.reload();
+  return new Promise(() => {});
+}
+
 async function problem(response) {
+  if (response.status === 429) return 'Too many attempts. Wait a minute and try again.';
   const details = await response.json().catch(() => null);
   return details?.detail ?? `The request failed (${response.status}).`;
 }
@@ -26,6 +34,16 @@ function notify(message) {
   $('notice').textContent = message ?? '';
   $('notice').hidden = !message;
 }
+
+/** Like guard, but for a form: shows the failure next to its buttons. */
+const guardForm = (form, action) => async event => {
+  event.preventDefault();
+  const error = form.querySelector('.error');
+  error.hidden = true;
+  try { await action(new FormData(form)); } catch (e) { error.textContent = e.message; error.hidden = false; }
+};
+
+const splitRoles = text => text.split(',').map(r => r.trim()).filter(Boolean);
 
 /** Runs a UI action and shows its failure instead of losing it in the console. */
 const guard = action => async event => {
@@ -94,6 +112,7 @@ async function send() {
       body: JSON.stringify({ agentId: state.agentId, conversationId: state.conversationId, message }),
       signal: reply.signal,
     });
+    if (response.status === 401) return signedOut();
     if (!response.ok) throw new Error(await problem(response));
     const tools = [];
     for await (const { type, data } of readEvents(response)) {
@@ -163,6 +182,7 @@ async function loadChats() {
 }
 
 async function loadDocuments() {
+  if (!state.user.isAdmin) return;
   const agentId = state.agentId;
   const documents = await api(`/api/agents/${agentId}/documents`);
   fillList($('documents'), documents, 'No documents yet', doc => {
@@ -211,7 +231,9 @@ async function loadAgents(preferredId) {
   state.agents = await api('/api/agents');
   $('agent').replaceChildren(...state.agents.map(a => element('option', a.name, { value: a.id })));
   const next = state.agents.find(a => a.id === preferredId) ?? state.agents[0];
+  send.disabled = !next;
   if (next) await selectAgent(next.id);
+  else messages.replaceChildren(element('p', 'No agent is available to you yet. Ask an administrator.', { className: 'welcome' }));
 }
 
 function checkboxes(container, name, options, selected, emptyText) {
@@ -231,19 +253,24 @@ function editAgent(agent) {
   checkboxes($('helpers'), 'helpers',
     state.agents.filter(a => a.id !== agent?.id).map(a => ({ value: a.id, label: a.name, title: a.description })),
     agent?.helpers ?? [], 'Create another agent first.');
+  form.elements.access.value = agent?.access ?? 'members';
+  form.elements.roles.value = agent?.roles.join(', ') ?? '';
+  form.querySelector('.error').hidden = true;
   $('delete-agent').hidden = !agent || state.agents.length < 2;
   $('agent-dialog').showModal();
 }
 
-async function saveAgent() {
-  const data = new FormData($('agent-form'));
+async function saveAgent(data) {
   const saved = await api(state.editingId ? `/api/agents/${state.editingId}` : '/api/agents', state.editingId ? 'PUT' : 'POST', {
     name: data.get('name'),
     description: data.get('description'),
     instructions: data.get('instructions'),
     tools: data.getAll('tools'),
     helpers: data.getAll('helpers'),
+    access: data.get('access'),
+    roles: splitRoles(data.get('roles')),
   });
+  $('agent-dialog').close();
   await loadAgents(saved.id);
 }
 
@@ -254,8 +281,77 @@ async function deleteAgent() {
   await loadAgents();
 }
 
+// ---- Accounts ----
+
+function editUser(user) {
+  state.editingUserId = user?.id ?? null;
+  const form = $('user-form');
+  form.reset();
+  $('user-title').textContent = user ? `Edit ${user.name}` : 'New user';
+  form.elements.name.value = user?.name ?? '';
+  form.elements.roles.value = user?.roles.join(', ') ?? '';
+  form.elements.isAdmin.checked = user?.isAdmin ?? false;
+  form.elements.disabled.checked = user?.disabled ?? false;
+  form.elements.password.required = !user;
+  form.elements.password.placeholder = user ? 'Leave empty to keep the current one' : 'At least 10 characters';
+  form.querySelector('.error').hidden = true;
+}
+
+async function loadUsers() {
+  state.users = await api('/api/users');
+  fillList($('users'), state.users, 'No users', user => {
+    const row = element('li', '');
+    const label = [user.name, user.isAdmin && 'administrator', ...user.roles].filter(Boolean).join(', ');
+    row.append(element('button', label, { type: 'button', className: user.disabled ? 'disabled' : '', onclick: () => editUser(user) }));
+    if (user.id !== state.user.id) row.append(removeButton(`Delete user ${user.name}`, async () => {
+      if (!confirm(`Delete ${user.name} and all their chats?`)) return;
+      await api(`/api/users/${user.id}`, 'DELETE');
+      await loadUsers();
+      editUser(null);
+    }));
+    return row;
+  });
+}
+
+async function saveUser(data) {
+  const id = state.editingUserId;
+  await api(id ? `/api/users/${id}` : '/api/users', id ? 'PUT' : 'POST', {
+    name: data.get('name'),
+    password: data.get('password'),
+    roles: splitRoles(data.get('roles')),
+    isAdmin: data.has('isAdmin'),
+    disabled: data.has('disabled'),
+  });
+  await loadUsers();
+  editUser(null);
+}
+
+function showGate(needsSetup) {
+  $('gate').hidden = false;
+  $('gate-text').textContent = needsSetup ? 'Create the administrator account. The password needs at least 10 characters.' : 'Sign in to continue.';
+  $('gate-button').textContent = needsSetup ? 'Create account' : 'Sign in';
+  const password = $('gate-form').elements.password;
+  password.autocomplete = needsSetup ? 'new-password' : 'current-password';
+  if (needsSetup) password.minLength = 10;
+  $('gate-form').onsubmit = guardForm($('gate-form'), async data => {
+    await api(needsSetup ? '/api/setup' : '/api/login', 'POST', { name: data.get('name'), password: data.get('password') });
+    location.reload();
+  });
+}
+
 // ---- Start ----
 
+$('sign-out').onclick = guard(async () => { await api('/api/logout', 'POST'); signedOut(); });
+$('open-users').onclick = guard(async () => { await loadUsers(); editUser(null); $('users-dialog').showModal(); });
+$('new-user').onclick = () => editUser(null);
+$('close-users').onclick = () => $('users-dialog').close();
+$('user-form').onsubmit = guardForm($('user-form'), saveUser);
+$('open-password').onclick = () => { $('password-form').reset(); $('password-form').querySelector('.error').hidden = true; $('password-dialog').showModal(); };
+$('close-password').onclick = () => $('password-dialog').close();
+$('password-form').onsubmit = guardForm($('password-form'), async data => {
+  await api('/api/password', 'POST', { current: data.get('current'), new: data.get('new') });
+  $('password-dialog').close();
+});
 $('composer').onsubmit = event => {
   event.preventDefault();
   if (state.reply) state.reply.abort();
@@ -270,12 +366,18 @@ $('agent').onchange = guard(() => selectAgent($('agent').value));
 $('new-chat').onclick = guard(() => openChat(null));
 $('new-agent').onclick = () => editAgent(null);
 $('edit-agent').onclick = () => editAgent(state.agents.find(a => a.id === state.agentId));
-$('agent-form').onsubmit = guard(saveAgent);
+$('agent-form').onsubmit = guardForm($('agent-form'), saveAgent);
 $('cancel-agent').onclick = () => $('agent-dialog').close();
 $('delete-agent').onclick = guard(deleteAgent);
 $('upload').onchange = guard(upload);
 
 guard(async () => {
+  const session = await api('/api/session');
+  if (!session.user) return showGate(session.needsSetup);
+  state.user = session.user;
+  $('me').textContent = session.user.name;
+  for (const node of document.querySelectorAll('[data-admin]')) node.hidden = !session.user.isAdmin;
+  for (const node of document.querySelectorAll('aside, main')) node.hidden = false;
   state.info = await api('/api/info');
   $('model').textContent = `${state.info.provider}: ${state.info.chatModel}`;
   await loadAgents();

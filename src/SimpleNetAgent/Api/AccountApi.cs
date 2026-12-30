@@ -1,0 +1,113 @@
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Identity;
+using SimpleNetAgent.Auth;
+using SimpleNetAgent.Data;
+
+namespace SimpleNetAgent.Api;
+
+public static class AccountApi
+{
+    private const int MinPasswordLength = 10;
+    private const int MaxPasswordLength = 200;
+
+    public sealed record Credentials(string? Name, string? Password);
+    public sealed record PasswordChange(string? Current, string? New);
+    public sealed record UserInput(string? Name, string? Password, bool IsAdmin, string[]? Roles, bool Disabled);
+
+    public static void MapAccountApi(this IEndpointRouteBuilder app)
+    {
+        app.MapGet("/api/session", async (HttpContext http, Store store, CancellationToken ct) =>
+        {
+            var user = CurrentUser.From(http.User);
+            return new { NeedsSetup = user is null && !await store.HasUsersAsync(ct), User = user };
+        });
+
+        app.MapPost("/api/setup", async (Credentials input, HttpContext http, Store store, PasswordHasher<string> hasher, CancellationToken ct) =>
+        {
+            if (Problem(input.Name, input.Password) is { } problem) return problem;
+            var user = NewUser(input.Name!, hasher.HashPassword("", input.Password!), isAdmin: true, []);
+            if (!await store.CreateFirstAdminAsync(user, ct))
+                return Results.Problem("Setup is already done. Sign in instead.", statusCode: 409);
+            await http.SignInAsync(CurrentUser.ToPrincipal(user));
+            return Results.NoContent();
+        }).RequireRateLimiting(AuthRegistration.SignInLimit);
+
+        app.MapPost("/api/login", async (Credentials input, HttpContext http, Store store, PasswordHasher<string> hasher, CancellationToken ct) =>
+        {
+            var user = await store.FindUserByNameAsync(input.Name?.Trim() ?? "", ct);
+            // Hash even for unknown names, so the response time does not reveal which names exist.
+            var hash = user?.PasswordHash ?? UnknownUserHash.Value;
+            var matches = input.Password is { Length: > 0 and <= MaxPasswordLength }
+                && hasher.VerifyHashedPassword("", hash, input.Password) != PasswordVerificationResult.Failed;
+            if (user is null || !matches || user.Disabled)
+                return Results.Problem("The name or password is wrong.", statusCode: 400);
+            await http.SignInAsync(CurrentUser.ToPrincipal(user));
+            return Results.NoContent();
+        }).RequireRateLimiting(AuthRegistration.SignInLimit);
+
+        app.MapPost("/api/logout", async (HttpContext http) =>
+        {
+            await http.SignOutAsync();
+            return Results.NoContent();
+        });
+
+        app.MapPost("/api/password", async (PasswordChange input, CurrentUser me, HttpContext http, Store store, PasswordHasher<string> hasher, CancellationToken ct) =>
+        {
+            if (await store.FindUserAsync(me.Id, ct) is not { } user) return Results.NotFound();
+            if (hasher.VerifyHashedPassword("", user.PasswordHash, input.Current ?? "") == PasswordVerificationResult.Failed)
+                return Results.Problem("The current password is wrong.", statusCode: 400);
+            if (Problem(user.Name, input.New) is { } problem) return problem;
+            user = user with { PasswordHash = hasher.HashPassword("", input.New!), Stamp = Guid.NewGuid() };
+            await store.SaveUserAsync(user, ct);
+            await http.SignInAsync(CurrentUser.ToPrincipal(user));
+            return Results.NoContent();
+        }).RequireAuthorization().RequireRateLimiting(AuthRegistration.SignInLimit);
+
+        var users = app.MapGroup("/api/users").RequireAuthorization(CurrentUser.AdminPolicy);
+
+        users.MapGet("/", async (Store store, CancellationToken ct) => (await store.ListUsersAsync(ct)).Select(Public));
+
+        users.MapPost("/", async (UserInput input, Store store, PasswordHasher<string> hasher, CancellationToken ct) =>
+        {
+            if (Problem(input.Name, input.Password) is { } problem) return problem;
+            var user = NewUser(input.Name!, hasher.HashPassword("", input.Password!), input.IsAdmin, CleanRoles(input.Roles));
+            return await store.SaveUserAsync(user, ct) ? Results.Ok(Public(user)) : NameTaken();
+        });
+
+        users.MapPut("/{id:guid}", async (Guid id, UserInput input, CurrentUser me, Store store, PasswordHasher<string> hasher, CancellationToken ct) =>
+        {
+            if (await store.FindUserAsync(id, ct) is not { } user) return Results.NotFound();
+            // Nobody can lock themselves out, so there is always at least one working administrator.
+            if (id == me.Id && (!input.IsAdmin || input.Disabled))
+                return Results.Problem("You cannot disable yourself or give up your own administrator rights.", statusCode: 400);
+            var newPassword = !string.IsNullOrEmpty(input.Password);
+            if (Problem(input.Name, newPassword ? input.Password : new string('-', MinPasswordLength)) is { } problem) return problem;
+            user = user with { Name = input.Name!.Trim(), IsAdmin = input.IsAdmin, Roles = CleanRoles(input.Roles), Disabled = input.Disabled };
+            if (newPassword) user = user with { PasswordHash = hasher.HashPassword("", input.Password!), Stamp = Guid.NewGuid() };
+            return await store.SaveUserAsync(user, ct) ? Results.Ok(Public(user)) : NameTaken();
+        });
+
+        users.MapDelete("/{id:guid}", async (Guid id, CurrentUser me, Store store, CancellationToken ct) =>
+            id == me.Id ? Results.Problem("You cannot delete your own account.", statusCode: 400)
+            : await store.DeleteUserAsync(id, ct) ? Results.NoContent() : Results.NotFound());
+    }
+
+    private static readonly Lazy<string> UnknownUserHash = new(() => new PasswordHasher<string>().HashPassword("", Guid.NewGuid().ToString()));
+
+    private static UserRecord NewUser(string name, string hash, bool isAdmin, string[] roles) =>
+        new(Guid.NewGuid(), name.Trim(), hash, isAdmin, roles, false, Guid.NewGuid(), DateTime.UtcNow);
+
+    /// <summary>What the browser may see: everything but the password hash and session stamp.</summary>
+    private static object Public(UserRecord u) => new { u.Id, u.Name, u.IsAdmin, u.Roles, u.Disabled, u.CreatedAt };
+
+    internal static string[] CleanRoles(string[]? roles) =>
+        [.. (roles ?? []).Select(r => r.Trim().ToLowerInvariant()).Where(r => r.Length > 0).Distinct()];
+
+    private static IResult NameTaken() => Results.Problem("That name is already in use.", statusCode: 409);
+
+    private static IResult? Problem(string? name, string? password) =>
+        string.IsNullOrWhiteSpace(name) || name.Trim().Length > 100 ? Results.Problem("Enter a name of at most 100 characters.", statusCode: 400)
+        : password is null || password.Length < MinPasswordLength || password.Length > MaxPasswordLength
+            ? Results.Problem($"The password needs {MinPasswordLength} to {MaxPasswordLength} characters.", statusCode: 400)
+        : null;
+}

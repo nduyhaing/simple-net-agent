@@ -7,6 +7,7 @@ a local model (Ollama) or Azure OpenAI.
 - Give an agent text documents to answer from
 - Let one agent ask others for help
 - Chat with streaming replies and saved history
+- Sign in with your own account, and choose by role who can use which agent
 
 ## Run it
 
@@ -17,7 +18,7 @@ You need Windows, [Rancher Desktop](https://rancherdesktop.io) and, for local mo
 .\start.ps1 -Provider ollama
 ```
 
-Then open <http://localhost:5080>. If Windows blocks the script, run it with
+Then open <http://localhost:5080> and create the administrator account. If Windows blocks the script, run it with
 `powershell -ExecutionPolicy Bypass -File .\start.ps1`.
 
 The script creates `.env`, downloads the models, starts Rancher Desktop if needed, and builds and
@@ -43,8 +44,11 @@ Your data stays in a Docker volume. `docker compose down --volumes` deletes it.
 ## Develop
 
 ```powershell
-dotnet test
+docker build --target test .
 ```
+
+This runs the tests in a container. `dotnet test` works too, unless Windows Smart App Control blocks the
+freshly built files (error `0x800711C7`).
 
 To run the app outside a container, start only the database with `docker compose up -d db`, then:
 
@@ -56,6 +60,7 @@ dotnet run --project src/SimpleNetAgent
 | Folder in `src/SimpleNetAgent` | Contents |
 | --- | --- |
 | `Llm` | Provider settings and clients |
+| `Auth` | Accounts, sessions and access rules |
 | `Agents` | Tools, and building a runnable agent from a stored one |
 | `Knowledge` | Splitting, embedding and searching documents |
 | `Data` | PostgreSQL schema and queries |
@@ -66,7 +71,7 @@ To add a tool, write a method in `Agents/ToolBox.cs` and list it in `All`.
 
 ## Limits
 
-- There is no sign-in. The app only accepts connections from this computer; add authentication before
+- The app only accepts connections from this computer and serves plain HTTP. Put it behind HTTPS before
   exposing it to a network.
 - Documents must be plain text, such as `.txt`, `.md` or `.csv`. PDF and Word files are not read.
 - Small local models sometimes pick the wrong tool or make mistakes. A larger model, set with
