@@ -1,4 +1,5 @@
 using Npgsql;
+using SimpleNetAgent;
 using SimpleNetAgent.Agents;
 using SimpleNetAgent.Api;
 using SimpleNetAgent.Auth;
@@ -7,6 +8,8 @@ using SimpleNetAgent.Knowledge;
 using SimpleNetAgent.Llm;
 
 var builder = WebApplication.CreateBuilder(args);
+
+builder.AddMonitoring();
 
 var postgres = builder.Configuration.GetConnectionString("Postgres");
 if (string.IsNullOrWhiteSpace(postgres))

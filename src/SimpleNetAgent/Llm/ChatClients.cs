@@ -70,5 +70,5 @@ public sealed class ChatClients(Store store, LlmConnection fallback, IDataProtec
             if (agent.Thinking) options.Reasoning = new() { Effort = ReasoningEffort.Medium };
             // Models in Ollama think unless told not to. Other services refuse the setting for models that cannot think.
             else if (isOllama) options.Reasoning = new() { Effort = ReasoningEffort.None };
-        }).Build();
+        }).UseOpenTelemetry(sourceName: Monitoring.Models).Build();
 }

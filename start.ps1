@@ -3,8 +3,10 @@
 Starts Simple Net Agent on Rancher Desktop.
 .PARAMETER Provider
 ollama or azure. Saved in .env, so later runs can leave it out.
+.PARAMETER Monitoring
+on or off. On also starts a dashboard with traces, metrics and logs. Saved in .env too.
 #>
-param([ValidateSet('ollama', 'azure')][string]$Provider)
+param([ValidateSet('ollama', 'azure')][string]$Provider, [ValidateSet('on', 'off')][string]$Monitoring)
 
 $ErrorActionPreference = 'Stop'
 $envFile = Join-Path $PSScriptRoot '.env'
@@ -31,6 +33,15 @@ if (-not (Test-Path $envFile)) { Copy-Item (Join-Path $PSScriptRoot '.env.exampl
 if ($Provider) { Save-Setting 'LLM_PROVIDER' $Provider }
 if (-not (Read-Setting 'POSTGRES_PASSWORD')) { Save-Setting 'POSTGRES_PASSWORD' ([guid]::NewGuid().ToString('N')) }
 $Provider = Read-Setting 'LLM_PROVIDER'
+if ($Monitoring -eq 'on') {
+    if (-not (Read-Setting 'MONITORING_KEY')) { Save-Setting 'MONITORING_KEY' ([guid]::NewGuid().ToString('N')) }
+    Save-Setting 'COMPOSE_PROFILES' 'monitoring' # Docker Compose reads this one itself.
+    Save-Setting 'OTLP_ENDPOINT' 'http://dashboard:18889'
+    Save-Setting 'OTLP_HEADERS' "x-otlp-api-key=$(Read-Setting 'MONITORING_KEY')"
+}
+elseif ($Monitoring -eq 'off') {
+    foreach ($name in 'COMPOSE_PROFILES', 'OTLP_ENDPOINT', 'OTLP_HEADERS') { Save-Setting $name '' }
+}
 
 # 2. Model provider
 if ($Provider -eq 'azure') {
@@ -64,6 +75,7 @@ if (-not (Test-Docker)) {
 }
 
 # 4. App
+if ($Monitoring -eq 'off') { docker compose --project-directory $PSScriptRoot --profile monitoring rm --stop --force dashboard }
 docker compose --project-directory $PSScriptRoot up --build --detach
 if ($LASTEXITCODE) { throw 'Docker Compose failed. The reason is above.' }
 
@@ -79,3 +91,8 @@ while ($true) {
     }
 }
 Write-Host "Ready at $url (provider: $Provider)"
+if ((Read-Setting 'COMPOSE_PROFILES') -eq 'monitoring') {
+    $port = Read-Setting 'MONITORING_PORT'
+    if (-not $port) { $port = 5090 }
+    Write-Host "Monitoring at http://localhost:$port/login?t=$(Read-Setting 'MONITORING_KEY')"
+}

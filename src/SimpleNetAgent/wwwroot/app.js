@@ -38,8 +38,8 @@ function signedOut() {
 }
 
 async function problem(response) {
-  if (response.status === 429) return 'Too many requests. Wait a minute and try again.';
   const details = await response.json().catch(() => null);
+  if (response.status === 429 && !details?.detail) return 'Too many requests. Wait a minute and try again.';
   return details?.detail ?? `The request failed (${response.status}).`;
 }
 

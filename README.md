@@ -22,6 +22,7 @@ Azure OpenAI and other model services.
 - **Access** by account, role and agent, with two-step sign-in, optional self-registration and guests who need no
   account.
 - **Administration** of users, models, tools and skills, with statistics of tokens and costs.
+- **Monitoring** with OpenTelemetry, if you turn it on.
 
 ## Architecture
 
@@ -47,6 +48,7 @@ PostgreSQL holds everything else: accounts, agents, chats, documents and their v
 - [PdfPig](https://github.com/UglyToad/PdfPig) and [PDFtoImage](https://github.com/sungaila/PDFtoImage) for reading
   PDF files and [QRCoder](https://github.com/Shane32/QRCoder) for the two-step sign-in picture
 - Plain HTML, CSS and JavaScript, with no build step
+- OpenTelemetry, with the [Aspire dashboard](https://aspire.dev/dashboard/overview/) to look at it
 - Docker Compose on Rancher Desktop
 
 ## Getting started
@@ -83,7 +85,9 @@ searchable until you add them again, because each embedding model has its own in
 | `app` | <http://localhost:5080> | Web page and API |
 | `db` | `localhost:5433` | PostgreSQL |
 
-Both accept connections from this computer only.
+| `dashboard` | <http://localhost:5090> | Monitoring, only when turned on |
+
+All accept connections from this computer only.
 
 ### Stop
 
@@ -106,7 +110,8 @@ Settings live in `.env`, which Git ignores. Run `start.ps1` again after changing
 | Azure OpenAI | `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_CHAT_DEPLOYMENT`, `AZURE_OPENAI_EMBEDDING_DEPLOYMENT` |
 | Web search ([Brave Search](https://brave.com/search/api/) key) | `BRAVE_SEARCH_API_KEY` |
 | Limits for guests | `GUEST_REPLIES_PER_MINUTE`, `GUEST_REPLIES_PER_DAY` |
-| Ports and database password | `APP_PORT`, `DB_PORT`, `POSTGRES_PASSWORD` |
+| Another OpenTelemetry collector | `OTLP_ENDPOINT`, `OTLP_HEADERS` |
+| Ports and database password | `APP_PORT`, `DB_PORT`, `MONITORING_PORT`, `POSTGRES_PASSWORD` |
 
 ### More models
 
@@ -261,6 +266,19 @@ description: Use when a customer asks for their money back.
 
 Add it under **Skills** and pick it for an agent. The agent sees the description and opens the instructions when a
 request fits. Scripts in a skill can be read but are never run.
+
+## Monitoring
+
+```powershell
+.\start.ps1 -Monitoring on
+```
+
+This starts the Aspire dashboard next to the app and prints its address with the key to sign in. It shows what happened
+during a request and how long each part took: model calls with their tokens, tools, database queries and calls to other
+services, together with logs and metrics. Questions, answers and documents are not part of it. The dashboard keeps
+everything in memory, so it starts empty each time. `-Monitoring off` removes it again.
+
+To use a collector of your own instead, set `OTLP_ENDPOINT`, and `OTLP_HEADERS` if it needs a key.
 
 ## Development
 

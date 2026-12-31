@@ -10,6 +10,6 @@ public static class LlmRegistration
         services.AddSingleton(connection);
         services.AddSingleton<ChatClients>();
         services.AddSingleton(_ => ChatClients.Connect(connection.Endpoint, connection.ApiKey)
-            .GetEmbeddingClient(connection.EmbeddingModel).AsIEmbeddingGenerator());
+            .GetEmbeddingClient(connection.EmbeddingModel).AsIEmbeddingGenerator().AsBuilder().UseOpenTelemetry(sourceName: Monitoring.Models).Build());
     }
 }

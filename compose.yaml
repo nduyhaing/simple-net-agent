@@ -16,6 +16,8 @@ services:
       Guests__RepliesPerMinute: ${GUEST_REPLIES_PER_MINUTE:-5}
       Guests__RepliesPerDay: ${GUEST_REPLIES_PER_DAY:-200}
       Tools__BraveApiKey: ${BRAVE_SEARCH_API_KEY:-}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTLP_ENDPOINT:-}
+      OTEL_EXPORTER_OTLP_HEADERS: ${OTLP_HEADERS:-}
       Llm__Provider: ${LLM_PROVIDER:-ollama}
       Llm__Ollama__BaseUrl: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       Llm__Ollama__ChatModel: ${OLLAMA_CHAT_MODEL:-qwen3.5:2b}
@@ -42,6 +44,19 @@ services:
       interval: 3s
       timeout: 3s
       retries: 20
+
+  # Only with "start.ps1 -Monitoring on".
+  dashboard:
+    image: mcr.microsoft.com/dotnet/aspire-dashboard:13.6.5
+    profiles: [monitoring]
+    restart: unless-stopped
+    mem_limit: 512m
+    ports:
+      - "127.0.0.1:${MONITORING_PORT:-5090}:18888"
+    environment:
+      Dashboard__Frontend__BrowserToken: ${MONITORING_KEY:-}
+      Dashboard__Otlp__AuthMode: ApiKey
+      Dashboard__Otlp__PrimaryApiKey: ${MONITORING_KEY:-}
 
 volumes:
   app-keys:
