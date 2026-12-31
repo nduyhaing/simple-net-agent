@@ -254,8 +254,8 @@ A search then also returns the connections that lead away from the question and 
 
 **Connections** next to the documents shows them as a picture and a list. They are stored in the same database.
 
-- The model reads each passage, about 150 words, once. With a local model on the processor alone that takes roughly 10 to 30
-  seconds each, so hours for a long book, and chats wait in between. With a paid service it costs tokens, which
+- The model reads each passage, about 150 words, once. With a local model on the processor alone that takes roughly 10
+  to 30 seconds each, so hours for a long book, and chats wait in between. With a paid service it costs tokens, which
   **Statistics** counts. It is off unless you turn it on.
 - Only things named in the passage are kept, but a model can still connect them wrongly. A larger model does better;
   **Read everything again** starts over after you change it.
@@ -302,8 +302,8 @@ request fits. Scripts in a skill can be read but are never run.
 
 This starts the Aspire dashboard next to the app and prints its address with the key to sign in. It shows what happened
 during a request and how long each part took: model calls with their tokens, tools, database queries and calls to other
-services, together with logs and metrics. Questions, answers and documents are not part of it. The dashboard keeps
-everything in memory, so it starts empty each time. `-Monitoring off` removes it again.
+services, together with logs and metrics. Questions, answers and documents are not part of it, but the
+addresses of web pages an agent opens are. The dashboard keeps everything in memory, so it starts empty each time. `-Monitoring off` removes it again.
 
 To use a collector of your own instead, set `OTLP_ENDPOINT`, and `OTLP_HEADERS` if it needs a key.
 
