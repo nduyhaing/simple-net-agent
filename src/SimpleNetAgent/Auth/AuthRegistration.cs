@@ -10,13 +10,13 @@ namespace SimpleNetAgent.Auth;
 public static class AuthRegistration
 {
     public const string SignInLimit = "sign-in";
-    public const string GuestLimit = "guest";
     public const string SignUpLimit = "sign-up";
 
     public static void AddAccounts(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddSingleton<PasswordHasher<string>>();
         services.AddSingleton<TwoFactor>();
+        services.AddSingleton<GuestLimiter>();
 
         // Without a fixed place for these keys, every new container would sign everybody out.
         var protection = services.AddDataProtection().SetApplicationName("SimpleNetAgent");
@@ -40,13 +40,6 @@ public static class AuthRegistration
         services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-            var perMinute = configuration.GetValue("Guests:RepliesPerMinute", 5);
-            var perDay = configuration.GetValue("Guests:RepliesPerDay", 200);
-            options.AddPolicy(GuestLimit, http => RateLimitPartition.Get(
-                http.Connection.RemoteIpAddress?.ToString() ?? "",
-                _ => RateLimiter.CreateChained(
-                    new FixedWindowRateLimiter(new() { PermitLimit = perMinute, Window = TimeSpan.FromMinutes(1) }),
-                    new FixedWindowRateLimiter(new() { PermitLimit = perDay, Window = TimeSpan.FromDays(1) }))));
             options.AddPolicy(SignUpLimit, http => RateLimitPartition.GetFixedWindowLimiter(
                 http.Connection.RemoteIpAddress?.ToString() ?? "",
                 _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromHours(1) }));

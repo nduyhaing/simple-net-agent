@@ -179,7 +179,8 @@ agent who can use it, also for several people at once under **Roles**: everyone 
   token counts.
 - A share link shows a chat as it was when the link was made, or a single answer with its question. **Shared links**
   lists all your links; there you can withdraw them or change when they expire.
-- Guests' chats are not stored. Behind Docker all guests look like one address, so they share one limit.
+- Guests' chats are not stored. They see how many messages are left today. Behind Docker all guests look like one
+  address, so they share one limit.
 - People can delete their own account, with all their chats, under **Password**. The last administrator cannot.
 - API keys and access tokens are stored encrypted and never sent back to the browser.
 

@@ -36,7 +36,11 @@ public static class ChatApi
             (await store.ListAgentsAsync(ct)).Where(CurrentUser.Guest.CanUse).Select(a => new { a.Id, a.Name, a.Description }));
 
         // Guests' chats are not stored: the browser keeps the conversation and sends it along each time.
-        app.MapPost("/api/guest/chat", GuestChatAsync).RequireRateLimiting(AuthRegistration.GuestLimit);
+        app.MapPost("/api/guest/chat", GuestChatAsync).AddEndpointFilter(async (context, next) =>
+            context.HttpContext.RequestServices.GetRequiredService<GuestLimiter>().Take(context.HttpContext) is { } reason
+                ? Results.Problem(reason, statusCode: StatusCodes.Status429TooManyRequests) : await next(context));
+
+        app.MapGet("/api/guest/limits", (HttpContext http, GuestLimiter limiter) => new { Today = limiter.LeftToday(http), Minute = limiter.LeftThisMinute(http) });
     }
 
     private static async Task<IResult> ChatAsync(ChatInput input, CurrentUser user, HttpContext http, Services services, CancellationToken ct)

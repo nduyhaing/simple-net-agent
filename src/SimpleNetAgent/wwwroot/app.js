@@ -286,6 +286,7 @@ async function send() {
   } finally {
     state.reply = null;
     $('send').textContent = 'Send';
+    if (state.guest) showGuestLimit().catch(() => {}); // Only a hint.
   }
 }
 
@@ -978,13 +979,20 @@ async function loadStats() {
   });
 }
 
+/** Guests share a limit. It turns red when little is left. */
+async function showGuestLimit() {
+  const { today } = await api('/api/guest/limits');
+  $('guest-left').textContent = `${today.left.toLocaleString()} of ${today.of.toLocaleString()} messages left today.`;
+  $('guest-left').className = today.left <= today.of / 10 ? 'danger' : '';
+}
+
 async function enterAsGuest() {
   state.guest = true;
   $('gate').hidden = true;
   $('guest-note').hidden = false;
   for (const node of document.querySelectorAll('[data-admin], [data-member]')) node.hidden = true;
   for (const node of document.querySelectorAll('aside, main')) node.hidden = false;
-  await loadAgents();
+  await Promise.all([loadAgents(), showGuestLimit()]);
 }
 
 // ---- Start ----
