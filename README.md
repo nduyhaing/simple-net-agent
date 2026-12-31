@@ -18,6 +18,7 @@ Azure OpenAI and other model services.
 - **Long chats** stay usable: their older part is summarized for the model.
 - **Chat** with streaming replies, attached files and pictures, automatic titles, history, search, ratings,
   share links and personal preferences.
+- **Cards and forms** inside answers, for agents that present things or need several details.
 - **Appearance**: light or dark, in one of five colors.
 - **Access** by account, role and agent, with two-step sign-in, optional self-registration and guests who need no
   account.
@@ -150,6 +151,16 @@ Guests cannot attach files, and share links show only the messages.
 Ollama gives a model little room by default, so a local model reads only the first 8,000 characters of attached
 text. The app says so when it cuts a file. To raise the limit, increase the context length in Ollama's settings
 and then `OLLAMA_ATTACHED_CHARACTERS`. Other services get up to 100,000 characters.
+
+## Cards and forms
+
+An agent with **Answer with cards and forms** can show things as cards, with buttons that suggest what to say next, and
+ask for several details at once with a form. What you press or fill in is sent as your next message, so you always see
+what the agent gets. Only the newest answer can be used; older ones stay readable, also in shared chats.
+
+The model describes them as data, and the page builds them. A model cannot add scripts, pictures or web addresses this
+way. If it gets the format wrong, you see that data as text. Do not enter passwords into a form: they would be
+stored in the chat like everything else.
 
 ## Speaking
 

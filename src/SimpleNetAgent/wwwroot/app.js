@@ -1,3 +1,4 @@
+import { setPanels } from './cards.js';
 import { copyButton, render } from './markdown.js';
 import { canListen, listen } from './speech.js';
 
@@ -170,8 +171,24 @@ async function openChat(id) {
       addFiles(m.attachments);
       if (m.role === 'assistant') addActions(m);
     });
+    showNewestPanels();
   } else showWelcome();
   markCurrentChat();
+}
+
+/** Cards and forms can be used in the last answer only, and not while a reply is on its way. */
+function showNewestPanels() {
+  setPanels($('messages'), false);
+  const last = [...$('messages').querySelectorAll('.message.user, .message.assistant')].at(-1);
+  if (last && !state.reply) setPanels(last, true);
+}
+
+/** Sends what somebody chose on a card or filled into a form. */
+async function answerPanel(text) {
+  const draft = $('input').value;
+  $('input').value = text;
+  try { await send(); }
+  finally { if (draft && !$('input').value) $('input').value = draft; }
 }
 
 async function* readEvents(response) {
@@ -215,6 +232,7 @@ async function send() {
   showAttached();
   addMessage('user', message);
   addFiles(files.map(f => f.name));
+  showNewestPanels();
   const activity = addMessage('activity', 'Thinking…');
   const isNew = !state.guest && !state.conversationId;
   let answer = null;
@@ -258,6 +276,7 @@ async function send() {
         answer ??= addMessage('assistant', '');
         answerText += data.text;
         answer.replaceChildren(...render(answerText));
+        setPanels(answer, false);
         answer.scrollIntoView({ block: 'end' });
       } else if (type === 'warning') {
         const warning = element('div', data.message, { className: 'message activity' });
@@ -286,6 +305,7 @@ async function send() {
   } finally {
     state.reply = null;
     $('send').textContent = 'Send';
+    showNewestPanels();
     if (state.guest) showGuestLimit().catch(() => {}); // Only a hint.
   }
 }
@@ -606,6 +626,7 @@ async function editAgent(agent) {
   form.elements.published.checked = agent?.published ?? true;
   form.elements.maxTokens.value = agent?.maxTokens ?? '';
   form.elements.thinking.checked = agent?.thinking ?? false;
+  form.elements.cards.checked = agent?.cards ?? false;
   form.elements.access.value = agent?.access ?? 'members';
   form.elements.roles.value = agent?.roles.join(', ') ?? '';
   form.querySelector('.error').hidden = true;
@@ -630,6 +651,7 @@ async function saveAgent(data) {
     published: data.has('published'),
     maxTokens: data.get('maxTokens') === '' ? null : Number(data.get('maxTokens')),
     thinking: data.has('thinking'),
+    cards: data.has('cards'),
     access: data.get('access'),
     roles: splitRoles(data.get('roles')),
   });
@@ -1067,6 +1089,7 @@ $('rename-chat').onclick = guard(async () => {
   await api(`/api/conversations/${state.conversationId}`, 'PUT', { title });
   await loadChats();
 });
+$('messages').addEventListener('ask', guard(event => answerPanel(event.detail)));
 $('share-chat').onclick = guard(() => openShare());
 $('open-shares').onclick = guard(async () => {
   $('shares-form').querySelector('.error').hidden = true;

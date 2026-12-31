@@ -1,3 +1,4 @@
+import { setPanels } from './cards.js';
 import { render } from './markdown.js';
 
 // The token sits after the # of the address, which browsers never send to a server or write to its logs.
@@ -15,6 +16,7 @@ try {
   for (const { role, content } of chat.messages) {
     const node = Object.assign(document.createElement('div'), { className: `message ${role}` });
     node.append(...(role === 'assistant' ? render(content) : [content]));
+    setPanels(node, false);
     document.getElementById('messages').append(node);
   }
 } catch (error) {

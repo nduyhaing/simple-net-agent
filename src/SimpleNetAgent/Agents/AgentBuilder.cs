@@ -26,6 +26,30 @@ public sealed class RunnableAgent : IAsyncDisposable
 public sealed class AgentBuilder(
     Store store, KnowledgeBase knowledge, ChatClients clients, LlmConnection llm, ToolBox toolBox, McpConnector mcp, ILogger<AgentBuilder> log)
 {
+    // Short on purpose: small models follow an example better than a description.
+    private const string CardInstructions = """
+
+
+        You can show cards and forms. Write them as a code block of JSON in exactly this shape.
+
+        To present one or more things with their details, such as products, places or a weather report:
+        ```cards
+        {"cards": [{"title": "Room 12", "subtitle": "First floor", "facts": [{"label": "Seats", "value": "8"}], "buttons": ["Book room 12"]}]}
+        ```
+        "buttons" are optional. The user can press one to send its text to you.
+
+        To ask the user for several details at once:
+        ```form
+        {"title": "Book a room", "fields": [{"label": "Date", "type": "date", "required": true}, {"label": "Size", "options": ["Small", "Large"]}, {"label": "Notes", "type": "long"}], "button": "Book"}
+        ```
+        The types are text, long, number, date and yesno. The user's entries come back to you as the next message.
+        Then work with them and answer in text; do not show the same form again.
+
+        Start the block with ```cards or ```form as above, never with ```json.
+        Use them only where they help, with real values instead of the ones above, and never ask for passwords.
+        Answer everything else as normal text.
+        """;
+
     public async Task<RunnableAgent> BuildAsync(AgentRecord agent, CurrentUser user, UsageMeter meter, CancellationToken ct)
     {
         var result = new RunnableAgent();
@@ -45,6 +69,7 @@ public sealed class AgentBuilder(
                     Description = $"Asks the agent \"{helper.Name}\". {helper.Description}",
                 }));
             }
+            if (agent.Cards) agent = agent with { Instructions = agent.Instructions + CardInstructions };
             var preferences = await store.GetPreferencesAsync(user.Id, ct);
             result.Agent = await CreateAsync(preferences.Length == 0 ? agent : agent with
             {

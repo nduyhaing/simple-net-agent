@@ -47,6 +47,7 @@ public sealed partial class Store(NpgsqlDataSource db)
         ALTER TABLE agents ADD COLUMN IF NOT EXISTS thinking boolean NOT NULL DEFAULT false;
         ALTER TABLE agents ADD COLUMN IF NOT EXISTS max_tokens int;
         ALTER TABLE agents ADD COLUMN IF NOT EXISTS published boolean NOT NULL DEFAULT true;
+        ALTER TABLE agents ADD COLUMN IF NOT EXISTS cards boolean NOT NULL DEFAULT false;
         CREATE TABLE IF NOT EXISTS document_files (
             document_id uuid PRIMARY KEY REFERENCES documents ON DELETE CASCADE,
             content bytea NOT NULL);
@@ -82,7 +83,7 @@ public sealed partial class Store(NpgsqlDataSource db)
 
     // ---- Agents ----
 
-    private const string AgentColumns = "id, name, description, instructions, tools, helpers, access, roles, provider_id, model, temperature, mcp_servers, skills, thinking, max_tokens, published, mcp_tools";
+    private const string AgentColumns = "id, name, description, instructions, tools, helpers, access, roles, provider_id, model, temperature, mcp_servers, skills, thinking, max_tokens, published, mcp_tools, cards";
 
     public Task<List<AgentRecord>> ListAgentsAsync(CancellationToken ct) =>
         QueryAsync($"SELECT {AgentColumns} FROM agents ORDER BY created_at, id", ReadAgent, ct);
@@ -91,12 +92,12 @@ public sealed partial class Store(NpgsqlDataSource db)
         (await QueryAsync($"SELECT {AgentColumns} FROM agents WHERE id = $1", ReadAgent, ct, id)).FirstOrDefault();
 
     public Task SaveAgentAsync(AgentRecord a, CancellationToken ct) => ExecuteAsync("""
-        INSERT INTO agents (id, name, description, instructions, tools, helpers, access, roles, provider_id, model, temperature, mcp_servers, skills, thinking, max_tokens, published, mcp_tools)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+        INSERT INTO agents (id, name, description, instructions, tools, helpers, access, roles, provider_id, model, temperature, mcp_servers, skills, thinking, max_tokens, published, mcp_tools, cards)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
         ON CONFLICT (id) DO UPDATE SET name = $2, description = $3, instructions = $4, tools = $5, helpers = $6, access = $7, roles = $8,
-            provider_id = $9, model = $10, temperature = $11, mcp_servers = $12, skills = $13, thinking = $14, max_tokens = $15, published = $16, mcp_tools = $17
+            provider_id = $9, model = $10, temperature = $11, mcp_servers = $12, skills = $13, thinking = $14, max_tokens = $15, published = $16, mcp_tools = $17, cards = $18
         """, ct, a.Id, a.Name, a.Description, a.Instructions, a.Tools, a.Helpers, a.Access, a.Roles, a.ProviderId, a.Model, a.Temperature,
-        a.McpServers ?? [], a.Skills ?? [], a.Thinking, a.MaxTokens, a.Published, a.McpTools ?? []);
+        a.McpServers ?? [], a.Skills ?? [], a.Thinking, a.MaxTokens, a.Published, a.McpTools ?? [], a.Cards);
 
     public async Task<bool> DeleteAgentAsync(Guid id, CancellationToken ct) =>
         await ExecuteAsync("DELETE FROM agents WHERE id = $1", ct, id) > 0;
@@ -274,7 +275,7 @@ public sealed partial class Store(NpgsqlDataSource db)
     private static AgentRecord ReadAgent(NpgsqlDataReader r) =>
         new(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetFieldValue<string[]>(4), r.GetFieldValue<Guid[]>(5), r.GetString(6), r.GetFieldValue<string[]>(7),
             r.IsDBNull(8) ? null : r.GetGuid(8), r.IsDBNull(9) ? null : r.GetString(9), r.IsDBNull(10) ? null : r.GetFloat(10), r.GetFieldValue<Guid[]>(11), r.GetFieldValue<Guid[]>(12), r.GetBoolean(13),
-            r.IsDBNull(14) ? null : r.GetInt32(14), r.GetBoolean(15), r.GetFieldValue<string[]>(16));
+            r.IsDBNull(14) ? null : r.GetInt32(14), r.GetBoolean(15), r.GetFieldValue<string[]>(16), r.GetBoolean(17));
 
     private static NpgsqlCommand Command(string sql, object?[] args)
     {
