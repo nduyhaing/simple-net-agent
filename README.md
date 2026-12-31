@@ -21,7 +21,7 @@ Azure OpenAI and other model services.
 - **Appearance**: light or dark, in one of five colors.
 - **Access** by account, role and agent, with two-step sign-in, optional self-registration and guests who need no
   account.
-- **Administration** of users, models, tools and skills, with token statistics.
+- **Administration** of users, models, tools and skills, with statistics of tokens and costs.
 
 ## Architecture
 
@@ -122,6 +122,12 @@ which ones it has. Document search always uses the embedding model from `.env`.
 | Ollama | `http://host.docker.internal:11434` |
 
 So far the app has been tested with Ollama only. The others use the same protocol but still need a test with a real key.
+
+### Costs
+
+**Statistics** counts tokens by agent, person, model and day, for any period. Enter what your provider charges under
+**Prices of the models** to see the cost in US dollars too. It is an estimate: discounts, such as those for repeated
+input, are not known to the app. Days begin at midnight UTC.
 
 ### Thinking
 

@@ -933,7 +933,19 @@ function showGate(mode, canSignUp) {
 // ---- Statistics ----
 
 async function loadStats() {
-  const [stats, feedback] = await Promise.all([api(`/api/stats?days=${$('stats-days').value}`), api('/api/feedback')]);
+  const { from, to } = $('stats-form').elements;
+  const chosen = !$('stats-days').value;
+  $('stats-dates').hidden = !chosen;
+  if (chosen && !from.value) {
+    const day = ago => new Date(Date.now() - ago * 86400000).toISOString().slice(0, 10);
+    [from.value, to.value] = [day(29), day(0)];
+  }
+  const range = chosen ? new URLSearchParams([['from', from.value], ['to', to.value]].filter(([, day]) => day)) : `days=${$('stats-days').value}`;
+  const [stats, feedback] = await Promise.all([api(`/api/stats?${range}`), api('/api/feedback')]);
+  const money = cost => cost === null ? '' : `$${cost.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: cost < 1 ? 4 : 2 })}`;
+  const priced = stats.total.cost !== null;
+  $('stats-total').textContent = stats.total.replies
+    ? `${stats.total.replies.toLocaleString()} replies, ${(stats.total.inputTokens + stats.total.outputTokens).toLocaleString()} tokens${priced ? `, ${money(stats.total.cost)}` : ''}` : '';
   const table = (title, rows) => {
     const node = element('table', '');
     const line = (tag, cells) => {
@@ -941,13 +953,24 @@ async function loadStats() {
       row.append(...cells.map(cell => element(tag, typeof cell === 'number' ? cell.toLocaleString() : cell)));
       return row;
     };
-    node.append(line('th', [title, 'Replies', 'Tokens in', 'Tokens out']),
-      ...rows.map(r => line('td', [r.name, r.replies, r.inputTokens, r.outputTokens])));
+    node.append(line('th', [title, 'Replies', 'Tokens in', 'Tokens out', ...(priced ? ['Cost'] : [])]),
+      ...rows.map(r => line('td', [r.name, r.replies, r.inputTokens, r.outputTokens, ...(priced ? [money(r.cost)] : [])])));
     return node;
   };
   $('stats').replaceChildren(...(stats.byDay.length
     ? [table('Agent', stats.byAgent), table('Person', stats.byUser), table('Model', stats.byModel), table('Day', stats.byDay)]
     : [element('p', 'No replies in this period.')]));
+  $('prices').replaceChildren(...(stats.prices.length ? stats.prices.map(price => {
+    const row = element('fieldset', '');
+    row.dataset.model = price.model;
+    const field = (label, name) => {
+      const node = element('label', `${label} `);
+      node.append(element('input', '', { type: 'number', name, min: 0, step: 'any', value: price[name] ?? '' }));
+      return node;
+    };
+    row.append(element('legend', price.model), field('Tokens in', 'input'), field('Tokens out', 'output'));
+    return row;
+  }) : [element('p', 'No model was used yet.')]));
   fillList($('feedback'), feedback, 'No ratings yet', item => {
     const row = element('li', '');
     row.append(element('span', `${item.rating > 0 ? 'Good' : 'Bad'}, ${item.agent}, ${new Date(item.ratedAt).toLocaleDateString()}${item.comment && `: ${item.comment}`}`));
@@ -967,7 +990,17 @@ async function enterAsGuest() {
 // ---- Start ----
 
 $('open-stats').onclick = guard(async () => { await loadStats(); $('stats-dialog').showModal(); });
-$('stats-days').onchange = guard(loadStats);
+$('stats-days').onchange = $('stats-form').onchange = guardForm($('stats-form'), loadStats);
+$('stats-form').onsubmit = guardForm($('stats-form'), loadStats);
+$('prices-form').onsubmit = guardForm($('prices-form'), async () => {
+  const number = input => input.value === '' ? null : Number(input.value);
+  for (const row of $('prices').querySelectorAll('fieldset')) {
+    const [input, output] = [...row.querySelectorAll('input')];
+    if (input.value === input.defaultValue && output.value === output.defaultValue) continue;
+    await api('/api/prices', 'PUT', { model: row.dataset.model, input: number(input), output: number(output) });
+  }
+  await loadStats();
+});
 $('close-stats').onclick = () => $('stats-dialog').close();
 $('enter-as-guest').onclick = guard(enterAsGuest);
 $('guest-sign-in').onclick = () => location.reload();

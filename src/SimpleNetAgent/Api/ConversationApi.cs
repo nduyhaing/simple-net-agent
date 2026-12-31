@@ -54,16 +54,34 @@ public static class ConversationApi
 
         app.MapGet("/api/feedback", (Store store, CancellationToken ct) => store.ListFeedbackAsync(ct)).RequireAuthorization(CurrentUser.AdminPolicy);
 
-        app.MapGet("/api/stats", async (int? days, Store store, CancellationToken ct) =>
+        app.MapGet("/api/stats", async (int? days, DateOnly? from, DateOnly? to, Store store, CancellationToken ct) =>
         {
-            var range = Math.Clamp(days ?? 30, 1, 365);
-            return new
+            var last = to ?? DateOnly.FromDateTime(DateTime.UtcNow);
+            var first = from ?? last.AddDays(1 - Math.Clamp(days ?? 30, 1, 366));
+            if (first > last) return Results.Problem("The first day comes after the last one.", statusCode: 400);
+            return Results.Ok(new
             {
-                ByDay = await store.UsageByDayAsync(range, ct),
-                ByAgent = await store.UsageByAgentAsync(range, ct),
-                ByUser = await store.UsageByUserAsync(range, ct),
-                ByModel = await store.UsageByModelAsync(range, ct),
-            };
+                Total = await store.UsageTotalAsync(first, last, ct),
+                ByDay = await store.UsageByDayAsync(first, last, ct),
+                ByAgent = await store.UsageByAgentAsync(first, last, ct),
+                ByUser = await store.UsageByUserAsync(first, last, ct),
+                ByModel = await store.UsageByModelAsync(first, last, ct),
+                Prices = await store.ListPricesAsync(ct),
+            });
+        }).RequireAuthorization(CurrentUser.AdminPolicy);
+
+        app.MapPut("/api/prices", async (ModelPrice input, Store store, CancellationToken ct) =>
+        {
+            if (string.IsNullOrWhiteSpace(input.Model) || input.Model.Length > 200) return Results.Problem("Name the model.", statusCode: 400);
+            if (input is { Input: null, Output: null })
+            {
+                await store.DeletePriceAsync(input.Model, ct);
+                return Results.NoContent();
+            }
+            if (input is not { Input: >= 0 and <= 100_000, Output: >= 0 and <= 100_000 })
+                return Results.Problem("Give both prices, from 0 to 100,000 dollars.", statusCode: 400);
+            await store.SavePriceAsync(input.Model, input.Input.Value, input.Output.Value, ct);
+            return Results.NoContent();
         }).RequireAuthorization(CurrentUser.AdminPolicy);
 
         chats.MapGet("/{id:guid}/shares", (Guid id, CurrentUser user, Store store, CancellationToken ct) =>

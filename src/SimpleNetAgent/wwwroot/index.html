@@ -350,9 +350,27 @@
         <option value="7">Last 7 days</option>
         <option value="30" selected>Last 30 days</option>
         <option value="365">Last year</option>
+        <option value="">Choose dates</option>
       </select>
     </label>
+    <form id="stats-form">
+      <div id="stats-dates" class="row" hidden>
+        <label>From <input name="from" type="date"></label>
+        <label>To <input name="to" type="date"></label>
+      </div>
+      <p class="error" role="alert" hidden></p>
+    </form>
+    <p id="stats-total"></p>
     <div id="stats"></div>
+    <details>
+      <summary>Prices of the models</summary>
+      <p class="activity">US dollars for a million tokens, as the provider lists them. A new price counts from now on, and for earlier replies that had none. Leave both empty for a model that costs nothing.</p>
+      <form id="prices-form">
+        <div id="prices"></div>
+        <p class="error" role="alert" hidden></p>
+        <button class="primary">Save prices</button>
+      </form>
+    </details>
     <h2>Ratings</h2>
     <ul id="feedback"></ul>
     <div class="row">
