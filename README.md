@@ -18,6 +18,7 @@ Azure OpenAI and other model services.
 - **Long chats** stay usable: their older part is summarized for the model.
 - **Chat** with streaming replies, attached files and pictures, automatic titles, history, search, ratings,
   share links and personal preferences.
+- **Appearance**: light or dark, in one of five colors.
 - **Access** by account, role and agent, with two-step sign-in, optional self-registration and guests who need no
   account.
 - **Administration** of users, models, tools and skills, with token statistics.

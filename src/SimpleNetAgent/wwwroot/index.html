@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Simple Net Agent</title>
   <link rel="icon" href="data:,">
+  <script src="look.js"></script>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -75,6 +76,7 @@
     </div>
     <p id="model"></p>
     </div>
+    <div class="row"><button id="open-look" type="button">Appearance</button></div>
   </aside>
 
   <main hidden>
@@ -273,6 +275,31 @@
         <span class="spacer"></span>
         <button id="close-preferences" type="button">Cancel</button>
         <button class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="look-dialog">
+    <form id="look-form" method="dialog">
+      <h2>Appearance</h2>
+      <p>This applies to this browser only.</p>
+      <label>Theme
+        <select name="theme">
+          <option value="">Same as the computer</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </label>
+      <fieldset class="colors"><legend>Color</legend>
+        <label data-accent=""><input type="radio" name="accent" value=""> Green</label>
+        <label data-accent="blue"><input type="radio" name="accent" value="blue"> Blue</label>
+        <label data-accent="purple"><input type="radio" name="accent" value="purple"> Purple</label>
+        <label data-accent="orange"><input type="radio" name="accent" value="orange"> Orange</label>
+        <label data-accent="pink"><input type="radio" name="accent" value="pink"> Pink</label>
+      </fieldset>
+      <div class="row">
+        <span class="spacer"></span>
+        <button class="primary">Close</button>
       </div>
     </form>
   </dialog>

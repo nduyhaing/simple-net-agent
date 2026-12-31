@@ -5,13 +5,21 @@
   --line: light-dark(#d5dad8, #363b3f);
   --text: light-dark(#1c2421, #e6eae8);
   --muted: light-dark(#5b6662, #9aa5a1);
-  --accent: light-dark(#0b6b58, #58c4ab);
-  --on-accent: light-dark(#ffffff, #0d1f1a);
   --code-text: light-dark(#8a4b00, #e5b567);
   --code-keyword: light-dark(#7a2e9d, #cf9bec);
   --code-number: light-dark(#0a5a9c, #7fbdf0);
   --danger: light-dark(#a8321f, #f08a78);
 }
+:root[data-theme=light] { color-scheme: light; }
+:root[data-theme=dark] { color-scheme: dark; }
+
+/* Also on the choices in the Appearance dialog, so that each shows its own color. */
+:root, [data-accent=""] { --accent: light-dark(#0b6b58, #58c4ab); --on-accent: light-dark(#ffffff, #0d1f1a); }
+[data-accent=blue] { --accent: light-dark(#1d5fa8, #7ab5f2); --on-accent: light-dark(#ffffff, #0c1b2b); }
+[data-accent=purple] { --accent: light-dark(#6b3fa0, #c0a0ee); --on-accent: light-dark(#ffffff, #1c1229); }
+[data-accent=orange] { --accent: light-dark(#9a4a07, #f0a35e); --on-accent: light-dark(#ffffff, #2a1604); }
+[data-accent=pink] { --accent: light-dark(#a52a62, #f095bb); --on-accent: light-dark(#ffffff, #2b0d1b); }
+input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -59,7 +67,7 @@ li button.disabled { text-decoration: line-through; }
 .primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .danger { color: var(--danger); }
 
-select, dialog input:not([type=checkbox]), dialog textarea { width: 100%; }
+select, dialog input:not([type=checkbox], [type=radio]), dialog textarea { width: 100%; }
 #new-chat { width: 100%; margin-top: 16px; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .spacer { flex: 1; }
@@ -156,6 +164,7 @@ dialog h2 { margin-top: 0; font-size: 17px; }
 dialog form > label { display: block; margin-bottom: 12px; }
 fieldset { margin: 0 0 12px; border: 1px solid var(--line); border-radius: 6px; }
 fieldset label { display: block; }
+.colors label { color: var(--accent); }
 .small { padding: 2px 8px; font-size: 13px; }
 .choices { margin: 4px 0 8px 24px; }
 

@@ -1004,6 +1004,11 @@ $('preferences-form').onsubmit = guardForm($('preferences-form'), async data => 
   await api('/api/preferences', 'PUT', { text: data.get('text') });
   $('preferences-dialog').close();
 });
+$('open-look').onclick = () => {
+  for (const name of ['theme', 'accent']) $('look-form').elements[name].value = look.read(name);
+  $('look-dialog').showModal();
+};
+$('look-form').onchange = event => look.save(event.target.name, event.target.value);
 $('open-password').onclick = () => { $('password-form').reset(); $('password-form').querySelector('.error').hidden = true; $('password-dialog').showModal(); };
 $('open-second').onclick = guard(async () => {
   const status = await api('/api/two-factor');
