@@ -19,11 +19,15 @@ public sealed class ChatClients(Store store, LlmConnection fallback, IDataProtec
     /// How much attached text an agent's model gets. Ollama loads models with a small context by default and drops
     /// what does not fit without an error, so it gets much less than hosted models.
     /// </summary>
-    public async Task<int> AttachedCharactersAsync(AgentRecord agent, CancellationToken ct)
-    {
-        var kind = agent.ProviderId is { } id ? (await store.FindProviderAsync(id, ct))?.Kind : fallback.Provider;
-        return kind == "ollama" ? configuration.GetValue("Llm:Ollama:AttachedCharacters", 8_000) : 100_000;
-    }
+    public async Task<int> AttachedCharactersAsync(AgentRecord agent, CancellationToken ct) =>
+        await UsesOllamaAsync(agent, ct) ? configuration.GetValue("Llm:Ollama:AttachedCharacters", 8_000) : 100_000;
+
+    /// <summary>The agent with settings for exact work. Some hosted models refuse any temperature but their own, so only Ollama gets one.</summary>
+    public async Task<AgentRecord> PreciseAsync(AgentRecord agent, int maxTokens, CancellationToken ct) =>
+        agent with { Temperature = await UsesOllamaAsync(agent, ct) ? 0 : null, Thinking = false, MaxTokens = maxTokens };
+
+    private async Task<bool> UsesOllamaAsync(AgentRecord agent, CancellationToken ct) =>
+        (agent.ProviderId is { } id ? (await store.FindProviderAsync(id, ct))?.Kind : fallback.Provider) == "ollama";
 
     /// <summary>How long a chat may get before its older part is summarized.</summary>
     public async Task<int> ChatCharactersAsync(AgentRecord agent, CancellationToken ct) => await AttachedCharactersAsync(agent, ct) / 2;

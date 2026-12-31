@@ -354,6 +354,19 @@ async function loadShares() {
   });
 }
 
+/** What to say about a document that is not ready to be searched, or an empty text. */
+function documentNote(doc) {
+  if (doc.state === 'failed') return 'could not be read';
+  if (doc.state === 'reading') return doc.unreadPages > 1 ? `reading, ${doc.unreadPages} pages left` : 'reading';
+  return doc.searchable ? '' : 'add again';
+}
+
+function documentHint(doc) {
+  if (doc.state === 'failed') return doc.problem;
+  if (doc.state === 'reading') return 'The model is reading the scanned pages. You can keep using the app or close it.';
+  return '';
+}
+
 async function viewDocument(agentId, doc) {
   const { text, shortened } = await api(`/api/agents/${agentId}/documents/${doc.id}/text`);
   const move = element('button', 'Move to folder', { type: 'button', onclick: guard(async () => {
@@ -365,8 +378,14 @@ async function viewDocument(agentId, doc) {
   }) });
   const actions = [move];
   if (doc.hasFile) actions.push(element('a', 'Download', { href: `/api/agents/${agentId}/documents/${doc.id}/file`, download: doc.name, className: 'button' }));
+  if (doc.state === 'failed') actions.unshift(element('button', 'Try again', { type: 'button', onclick: guard(async () => {
+    $('viewer-dialog').close();
+    await api(`/api/agents/${agentId}/documents/${doc.id}/read`, 'POST');
+    await loadDocuments();
+  }) }));
+  const about = shortened ? 'The beginning of the text the agent can search.' : 'This is the text the agent can search.';
   showViewer(doc.name, [
-    element('p', shortened ? 'The beginning of the text the agent can search.' : 'This is the text the agent can search.', { className: 'activity' }),
+    element('p', documentHint(doc) || about, { className: 'activity' }),
     ...(/\.md$/i.test(doc.name) ? render(text) : [element('div', text, { className: 'plain' })]),
   ], actions);
 }
@@ -374,7 +393,15 @@ async function viewDocument(agentId, doc) {
 async function loadDocuments() {
   if (!state.user?.isAdmin) return;
   const agentId = state.agentId;
+  clearTimeout(state.documentTimer);
   const documents = await api(`/api/agents/${agentId}/documents`);
+  if (agentId !== state.agentId) return;
+  clearTimeout(state.documentTimer);
+  if (documents.some(d => d.state === 'reading')) state.documentTimer = setTimeout(() => loadDocuments().catch(() => {}), 5000);
+  // Drawing the same list again would only take the focus away from somebody using it.
+  const seen = agentId + JSON.stringify(documents);
+  if (seen === state.documentsSeen) return;
+  state.documentsSeen = seen;
   const folders = [...new Set(documents.map(d => d.folder))];
   $('folders').replaceChildren(...folders.filter(Boolean).map(f => element('option', '', { value: f })));
   // The list comes sorted by folder; a heading goes before the first document of each.
@@ -382,12 +409,14 @@ async function loadDocuments() {
   fillList($('documents'), rows, 'No documents yet', doc => {
     if (!doc.id) return element('li', doc.folder, { className: 'folder' });
     const row = element('li', '');
-    const label = element('button', doc.searchable ? doc.name : `${doc.name} (add again)`, {
+    const note = documentNote(doc);
+    const label = element('button', doc.name, {
       type: 'button',
       onclick: guard(() => viewDocument(agentId, doc)),
-      title: doc.searchable ? `${doc.name}, ${doc.chunks} passages` : 'Indexed with a different embedding model. Add the file again to search it.',
-      className: doc.searchable ? '' : 'stale',
+      title: documentHint(doc) || (doc.searchable ? `${doc.name}, ${doc.chunks} passages` : 'Indexed with a different embedding model. Add the file again to search it.'),
+      className: doc.searchable && doc.state !== 'failed' ? '' : 'stale',
     });
+    if (note) label.append(element('small', note));
     row.append(label);
     if (doc.hasFile) {
       const download = element('a', '↓', { href: `/api/agents/${agentId}/documents/${doc.id}/file`, download: doc.name, title: `Download ${doc.name}`, className: 'icon' });

@@ -3,6 +3,7 @@ using System.Text;
 using System.Xml;
 using SimpleNetAgent.Agents;
 using UglyToad.PdfPig;
+using UglyToad.PdfPig.Content;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor;
 
 namespace SimpleNetAgent.Knowledge;
@@ -11,14 +12,35 @@ namespace SimpleNetAgent.Knowledge;
 public static class DocumentReader
 {
     public const int MaxCharacters = 1_000_000;
+    public const int MaxScannedPages = 100;
 
     private const string WordNamespace = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+
+    /// <summary>Reads what is there as text, and finds the pages that are only pictures.</summary>
+    /// <returns>The text so far, and all pages if some still have to be read by a model. Those are null.</returns>
+    public static (string Text, IReadOnlyList<string?>? Pages) ReadWithScans(string name, byte[] content)
+    {
+        if (Attachments.PictureType(content) is not null)
+        {
+            PagePictures.Check(content);
+            return ("", [null]);
+        }
+        if (Path.GetExtension(name).ToLowerInvariant() != ".pdf") return (Read(name, content), null);
+
+        var pages = ReadPdf(content);
+        var scanned = pages.Count(p => p is null);
+        if (scanned > MaxScannedPages) throw new FormatException($"A PDF can have at most {MaxScannedPages} scanned pages. Split it into smaller files.");
+        var text = Join(pages);
+        return scanned > 0 ? (text, pages) : (Clean(text, "No text was found in this file."), null);
+    }
+
+    public static string Join(IEnumerable<string?> pages) => string.Join("\n\n", pages.Where(p => !string.IsNullOrWhiteSpace(p)));
 
     public static string Read(string name, byte[] content)
     {
         var text = Path.GetExtension(name).ToLowerInvariant() switch
         {
-            ".pdf" => ReadPdf(content),
+            ".pdf" => Join(ReadPdf(content)),
             ".docx" => ReadWord(content),
             ".html" or ".htm" => WebTools.PageToText(ReadText(content)),
             _ => ReadText(content),
@@ -49,24 +71,37 @@ public static class DocumentReader
         throw new FormatException("This type of file is not supported. Use PDF, Word (.docx) or text saved as UTF-8.");
     }
 
-    private static string ReadPdf(byte[] content)
+    /// <returns>The text of every page, null for those that are only a picture.</returns>
+    private static List<string?> ReadPdf(byte[] content)
     {
         try
         {
             using var pdf = PdfDocument.Open(content);
-            var text = new StringBuilder();
+            var (pages, length) = (new List<string?>(), 0);
             foreach (var page in pdf.GetPages())
             {
-                text.Append(ContentOrderTextExtractor.GetText(page)).Append("\n\n");
-                if (text.Length > MaxCharacters) throw TooLong();
+                var text = ContentOrderTextExtractor.GetText(page).Replace("\0", "");
+                pages.Add(IsScan(page, text) ? null : text);
+                if ((length += text.Length) > MaxCharacters) throw TooLong();
             }
-            return text.ToString();
+            return pages;
         }
         catch (Exception ex) when (ex is not FormatException)
         {
             throw new FormatException("This PDF could not be read. It may be damaged or protected by a password.", ex);
         }
     }
+
+    /// <summary>
+    /// Without any letter, everything drawn on a page counts. With a few, such as the line a scanner app adds,
+    /// a picture has to cover most of the page.
+    /// </summary>
+    private static bool IsScan(Page page, string text) => text.Count(char.IsLetterOrDigit) switch
+    {
+        0 => page.NumberOfImages > 0 || page.Paths.Count > 0,
+        < 50 => page.GetImages().Any(i => i.BoundingBox.Width * i.BoundingBox.Height > page.Width * page.Height / 2),
+        _ => false,
+    };
 
     /// <summary>A .docx file is a zip archive; its text sits in the w:t elements of word/document.xml.</summary>
     private static string ReadWord(byte[] content)

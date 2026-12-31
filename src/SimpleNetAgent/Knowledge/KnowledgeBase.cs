@@ -8,7 +8,19 @@ public sealed class KnowledgeBase(Store store, IEmbeddingGenerator<string, Embed
 {
     private const int BatchSize = 16;
 
-    public async Task<Guid> AddAsync(Guid agentId, string folder, string name, byte[] file, string text, CancellationToken ct)
+    /// <param name="pages">For a document with scanned pages, which <see cref="PageReader"/> completes later.</param>
+    public async Task<Guid> AddAsync(
+        Guid agentId, Guid addedBy, string folder, string name, byte[] file, string text, IReadOnlyList<string?>? pages, CancellationToken ct)
+    {
+        var id = Guid.NewGuid();
+        await store.AddDocumentAsync(id, agentId, addedBy, folder, name, file, llm.EmbeddingModel, await EmbedAsync(text, ct), pages, ct);
+        return id;
+    }
+
+    public async Task FinishAsync(Guid documentId, string text, CancellationToken ct) =>
+        await store.FinishScanAsync(documentId, llm.EmbeddingModel, await EmbedAsync(text, ct), ct);
+
+    private async Task<List<(string, ReadOnlyMemory<float>)>> EmbedAsync(string text, CancellationToken ct)
     {
         var embedded = new List<(string, ReadOnlyMemory<float>)>();
         foreach (var batch in TextChunker.Split(text).Chunk(BatchSize))
@@ -16,10 +28,7 @@ public sealed class KnowledgeBase(Store store, IEmbeddingGenerator<string, Embed
             var vectors = await embedder.GenerateAsync(batch, cancellationToken: ct);
             embedded.AddRange(batch.Zip(vectors, (chunk, vector) => (chunk, vector.Vector)));
         }
-
-        var id = Guid.NewGuid();
-        await store.AddDocumentAsync(id, agentId, folder, name, file, llm.EmbeddingModel, embedded, ct);
-        return id;
+        return embedded;
     }
 
     public async Task<List<Passage>> SearchAsync(Guid agentId, string query, CancellationToken ct)

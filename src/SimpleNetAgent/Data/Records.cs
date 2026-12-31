@@ -16,6 +16,19 @@ public sealed record ConversationRecord(Guid Id, Guid AgentId, Guid? OwnerId, st
 
 /// <param name="Searchable">False when the text was embedded by a model other than the active one.</param>
 /// <param name="HasFile">False for documents from before the app kept the original files.</param>
-public sealed record DocumentRecord(Guid Id, string Folder, string Name, int Chunks, bool Searchable, DateTime CreatedAt, bool HasFile);
+/// <param name="State">One of <see cref="ScanState"/>.</param>
+/// <param name="Problem">For people, when the state is failed.</param>
+public sealed record DocumentRecord(
+    Guid Id, string Folder, string Name, int Chunks, bool Searchable, DateTime CreatedAt, bool HasFile, string State, string Problem, int UnreadPages);
+
+/// <summary>Where a document stands whose pages are pictures that a model has to read. Others are always ready.</summary>
+public static class ScanState
+{
+    public const string Ready = "ready";
+    public const string Reading = "reading";
+    public const string Failed = "failed";
+}
+
+public sealed record ScanRecord(Guid DocumentId, Guid AgentId, Guid UserId);
 
 public sealed record Passage(string Document, string Text, double Score);

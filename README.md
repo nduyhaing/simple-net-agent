@@ -12,7 +12,8 @@ Azure OpenAI and other model services.
 - **Models** from Ollama, Azure OpenAI, OpenAI, Anthropic, Google Gemini or any OpenAI-compatible service.
 - **Tools**: time, calculator, weather, web pages, web search and any MCP server.
 - **Skills**: written instructions an agent opens when a task needs them.
-- **Knowledge** from PDF, Word and text files, web pages and pasted text, found by meaning and by exact words.
+- **Knowledge** from PDF, Word and text files, scans and pictures, web pages and pasted text, found by meaning and by
+  exact words.
 - **Drafts and copies**: prepare an agent before others see it, or start from a copy of another one.
 - **Long chats** stay usable: their older part is summarized for the model.
 - **Chat** with streaming replies, attached files and pictures, automatic titles, history, search, ratings,
@@ -42,8 +43,8 @@ PostgreSQL holds everything else: accounts, agents, chats, documents and their v
 - [Microsoft Agent Framework](https://github.com/microsoft/agent-framework) and Microsoft.Extensions.AI
 - [Model Context Protocol C# SDK](https://github.com/modelcontextprotocol/csharp-sdk)
 - PostgreSQL 17 with [pgvector](https://github.com/pgvector/pgvector)
-- [PdfPig](https://github.com/UglyToad/PdfPig) for reading PDF files and
-  [QRCoder](https://github.com/Shane32/QRCoder) for the two-step sign-in picture
+- [PdfPig](https://github.com/UglyToad/PdfPig) and [PDFtoImage](https://github.com/sungaila/PDFtoImage) for reading
+  PDF files and [QRCoder](https://github.com/Shane32/QRCoder) for the two-step sign-in picture
 - Plain HTML, CSS and JavaScript, with no build step
 - Docker Compose on Rancher Desktop
 
@@ -131,7 +132,8 @@ them to themselves. With a model that cannot reason, the service may refuse the 
 
 **Attach** adds up to 5 files of 10 MB together to a question: PDF, Word, text and pictures (PNG, JPEG, WebP, GIF).
 Pictures need a model that can see, such as the default `qwen3.5:2b`. Files stay with the chat, and the agent
-still knows them in later questions. Guests cannot attach files, and share links show only the messages.
+still knows them in later questions. Up to 4 scanned pages of a PDF go along as pictures.
+Guests cannot attach files, and share links show only the messages.
 
 Ollama gives a model little room by default, so a local model reads only the first 8,000 characters of attached
 text. The app says so when it cuts a file. To raise the limit, increase the context length in Ollama's settings
@@ -187,7 +189,7 @@ docker compose exec db psql -U agent -d agent -c "UPDATE users SET two_factor_se
 
 Administrators add knowledge under **Documents**, sorted into folders if they like:
 
-- **Add files** takes PDF, Word (`.docx`) and UTF-8 text files of up to 20 MB.
+- **Add files** takes PDF, Word (`.docx`), UTF-8 text files and pictures of up to 20 MB.
 - **Add web page** copies the text of a public page as it is at that moment.
 - **Add text** keeps text you paste.
 
@@ -195,7 +197,19 @@ Click a document to read the text the agent works with, which also shows whether
 downloads the original. Documents added before this existed have none.
 
 The app splits them into passages and searches those in two ways: by meaning, with vectors, and by the words they
-contain, which finds names and product codes. Scanned PDFs hold only pictures and are refused.
+contain, which finds names and product codes.
+
+### Scans and pictures
+
+Pages that are only pictures are read by the agent's own model, so it has to be one that can see, such as the default
+`qwen3.5:2b`. This happens in the background: the list shows how many pages are left, and the work goes on after a
+restart. If it fails, click the document and choose **Try again**.
+
+- Expect one or two minutes for a page with a local model that runs on the processor alone. Chats with a local model
+  have to wait while it reads a page.
+- A PDF can have up to 100 such pages.
+- Models can misread a scan, above all handwriting, tables and poor copies. Click the document to compare the text
+  before you rely on it.
 
 ## Tools
 

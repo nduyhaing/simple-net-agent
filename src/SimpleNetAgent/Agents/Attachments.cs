@@ -22,15 +22,23 @@ public static class Attachments
         if (files.Sum(f => (long)(f.Data?.Length ?? 0)) > MaxBytes)
             throw new FormatException($"The files of a question can have at most {MaxBytes / 1_000_000} MB together.");
 
-        return [.. files.Select(file =>
+        return [.. files.SelectMany(file =>
         {
             var name = string.Join(' ', (file.Name ?? "").Replace("\0", "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
             if (name.Length is 0 or > 200) throw new FormatException("A file needs a name of at most 200 characters.");
             var data = file.Data ?? [];
-            if (PictureType(data) is { } type) return new Attachment(name, type, data);
+            if (PictureType(data) is { } type) return [new Attachment(name, type, data)];
             try
             {
-                return new Attachment(name, null, Encoding.UTF8.GetBytes(DocumentReader.Read(name, data)));
+                var (text, pages) = DocumentReader.ReadWithScans(name, data);
+                List<Attachment> read = text.Length > 0 ? [new Attachment(name, null, Encoding.UTF8.GetBytes(text))] : [];
+                if (pages is null) return read;
+
+                // The model sees scanned pages as pictures, which is quicker than reading them first.
+                var scans = Enumerable.Range(0, pages.Count).Where(i => pages[i] is null).ToList();
+                if (scans.Count > MaxPictures)
+                    throw new FormatException($"A question can have at most {MaxPictures} scanned pages. An administrator can add longer files under Documents.");
+                return [.. read, .. scans.Select(i => new Attachment($"{name}, page {i + 1}", "image/jpeg", PagePictures.Render(data, i)))];
             }
             catch (FormatException ex)
             {

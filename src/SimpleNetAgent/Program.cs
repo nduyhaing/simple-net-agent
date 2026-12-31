@@ -16,6 +16,8 @@ builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres));
 builder.Services.AddSingleton<Store>();
 builder.Services.AddLlm(builder.Configuration);
 builder.Services.AddSingleton<KnowledgeBase>();
+builder.Services.AddSingleton<PageReader>();
+builder.Services.AddHostedService(services => services.GetRequiredService<PageReader>());
 builder.Services.AddSingleton<WebTools>();
 builder.Services.AddSingleton<ToolBox>();
 builder.Services.AddSingleton<McpConnector>();

@@ -50,6 +50,15 @@ public sealed partial class Store(NpgsqlDataSource db)
         CREATE TABLE IF NOT EXISTS document_files (
             document_id uuid PRIMARY KEY REFERENCES documents ON DELETE CASCADE,
             content bytea NOT NULL);
+        ALTER TABLE documents ADD COLUMN IF NOT EXISTS state text NOT NULL DEFAULT 'ready';
+        ALTER TABLE documents ADD COLUMN IF NOT EXISTS problem text NOT NULL DEFAULT '';
+        ALTER TABLE documents ADD COLUMN IF NOT EXISTS added_by uuid;
+        -- Only for documents with scanned pages. A page without content still has to be read.
+        CREATE TABLE IF NOT EXISTS document_pages (
+            document_id uuid NOT NULL REFERENCES documents ON DELETE CASCADE,
+            page int NOT NULL,
+            content text,
+            PRIMARY KEY (document_id, page));
         """;
 
     public async Task InitializeAsync(CancellationToken ct = default)
@@ -99,10 +108,11 @@ public sealed partial class Store(NpgsqlDataSource db)
         await using var transaction = await connection.BeginTransactionAsync(ct);
         await RunAsync("CREATE TEMP TABLE copies ON COMMIT DROP AS SELECT id AS old_id, gen_random_uuid() AS new_id FROM documents WHERE agent_id = $1", fromAgentId);
         await RunAsync("""
-            INSERT INTO documents (id, agent_id, folder, name, embedding_model, created_at)
-            SELECT new_id, $1, folder, name, embedding_model, created_at FROM documents JOIN copies ON old_id = id
+            INSERT INTO documents (id, agent_id, folder, name, embedding_model, created_at, state, problem, added_by)
+            SELECT new_id, $1, folder, name, embedding_model, created_at, state, problem, added_by FROM documents JOIN copies ON old_id = id
             """, toAgentId);
         await RunAsync("INSERT INTO document_files (document_id, content) SELECT new_id, content FROM document_files JOIN copies ON old_id = document_id");
+        await RunAsync("INSERT INTO document_pages (document_id, page, content) SELECT new_id, page, content FROM document_pages JOIN copies ON old_id = document_id");
         await RunAsync("INSERT INTO chunks (document_id, position, content, embedding) SELECT new_id, position, content, embedding FROM chunks JOIN copies ON old_id = document_id");
         await transaction.CommitAsync(ct);
 
@@ -119,10 +129,12 @@ public sealed partial class Store(NpgsqlDataSource db)
     public Task<List<DocumentRecord>> ListDocumentsAsync(Guid agentId, string embeddingModel, CancellationToken ct) =>
         QueryAsync("""
             SELECT d.id, d.folder, d.name, (SELECT count(*)::int FROM chunks c WHERE c.document_id = d.id), d.embedding_model = $2, d.created_at,
-                   EXISTS (SELECT 1 FROM document_files f WHERE f.document_id = d.id)
+                   EXISTS (SELECT 1 FROM document_files f WHERE f.document_id = d.id), d.state, d.problem,
+                   (SELECT count(*)::int FROM document_pages p WHERE p.document_id = d.id AND p.content IS NULL)
             FROM documents d WHERE d.agent_id = $1 ORDER BY lower(d.folder), d.created_at DESC
             """,
-            r => new DocumentRecord(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetInt32(3), r.GetBoolean(4), r.GetDateTime(5), r.GetBoolean(6)),
+            r => new DocumentRecord(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetInt32(3), r.GetBoolean(4), r.GetDateTime(5), r.GetBoolean(6),
+                r.GetString(7), r.GetString(8), r.GetInt32(9)),
             ct, agentId, embeddingModel);
 
     public async Task<(string Name, byte[] Content)?> ReadDocumentFileAsync(Guid agentId, Guid id, CancellationToken ct) =>
@@ -133,13 +145,14 @@ public sealed partial class Store(NpgsqlDataSource db)
         "SELECT c.content FROM chunks c JOIN documents d ON d.id = c.document_id WHERE d.id = $1 AND d.agent_id = $2 ORDER BY c.position",
         r => r.GetString(0), ct, documentId, agentId);
 
-    public async Task AddDocumentAsync(Guid id, Guid agentId, string folder, string name, byte[] file, string embeddingModel,
-        IReadOnlyList<(string Text, ReadOnlyMemory<float> Vector)> chunks, CancellationToken ct)
+    /// <param name="pages">For a document with scanned pages: the text of each page, null for those still to be read.</param>
+    public async Task AddDocumentAsync(Guid id, Guid agentId, Guid addedBy, string folder, string name, byte[] file, string embeddingModel,
+        IReadOnlyList<(string Text, ReadOnlyMemory<float> Vector)> chunks, IReadOnlyList<string?>? pages, CancellationToken ct)
     {
         await using var connection = await db.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
-        await using (var insert = Command("INSERT INTO documents (id, agent_id, folder, name, embedding_model) VALUES ($1, $2, $3, $4, $5)",
-            [id, agentId, folder, name, embeddingModel]))
+        await using (var insert = Command("INSERT INTO documents (id, agent_id, folder, name, embedding_model, added_by, state) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            [id, agentId, folder, name, embeddingModel, addedBy, pages is null ? ScanState.Ready : ScanState.Reading]))
         {
             insert.Connection = connection;
             await insert.ExecuteNonQueryAsync(ct);
@@ -149,6 +162,19 @@ public sealed partial class Store(NpgsqlDataSource db)
             insert.Connection = connection;
             await insert.ExecuteNonQueryAsync(ct);
         }
+        for (var i = 0; i < (pages?.Count ?? 0); i++)
+        {
+            await using var insert = Command("INSERT INTO document_pages (document_id, page, content) VALUES ($1, $2, $3::text)", [id, i, pages![i]]);
+            insert.Connection = connection;
+            await insert.ExecuteNonQueryAsync(ct);
+        }
+        await InsertChunksAsync(connection, id, chunks, ct);
+        await transaction.CommitAsync(ct);
+    }
+
+    private static async Task InsertChunksAsync(
+        NpgsqlConnection connection, Guid id, IReadOnlyList<(string Text, ReadOnlyMemory<float> Vector)> chunks, CancellationToken ct)
+    {
         for (var i = 0; i < chunks.Count; i++)
         {
             await using var insert = Command("INSERT INTO chunks (document_id, position, content, embedding) VALUES ($1, $2, $3, $4::text::vector)",
@@ -156,6 +182,53 @@ public sealed partial class Store(NpgsqlDataSource db)
             insert.Connection = connection;
             await insert.ExecuteNonQueryAsync(ct);
         }
+    }
+
+    // ---- Scanned pages ----
+
+    public async Task<ScanRecord?> NextScanAsync(CancellationToken ct) =>
+        (await QueryAsync("SELECT id, agent_id, coalesce(added_by, gen_random_uuid()) FROM documents WHERE state = 'reading' ORDER BY created_at, id LIMIT 1",
+            r => new ScanRecord(r.GetGuid(0), r.GetGuid(1), r.GetGuid(2)), ct)).FirstOrDefault();
+
+    public Task<List<int>> ListUnreadPagesAsync(Guid documentId, CancellationToken ct) =>
+        QueryAsync("SELECT page FROM document_pages WHERE document_id = $1 AND content IS NULL ORDER BY page", r => r.GetInt32(0), ct, documentId);
+
+    public Task<List<string?>> ListPagesAsync(Guid documentId, CancellationToken ct) =>
+        QueryAsync("SELECT content FROM document_pages WHERE document_id = $1 ORDER BY page", r => r.IsDBNull(0) ? null : r.GetString(0), ct, documentId);
+
+    public Task<List<string?>> FindDocumentPagesAsync(Guid agentId, Guid documentId, CancellationToken ct) => QueryAsync(
+        "SELECT p.content FROM document_pages p JOIN documents d ON d.id = p.document_id WHERE d.id = $1 AND d.agent_id = $2 ORDER BY p.page",
+        r => r.IsDBNull(0) ? null : r.GetString(0), ct, documentId, agentId);
+
+    /// <returns>False when the document is gone.</returns>
+    public async Task<bool> SavePageAsync(Guid documentId, int page, string text, CancellationToken ct) =>
+        await ExecuteAsync("UPDATE document_pages SET content = $3 WHERE document_id = $1 AND page = $2", ct, documentId, page, text) > 0;
+
+    public Task FailScanAsync(Guid documentId, string problem, CancellationToken ct) =>
+        ExecuteAsync("UPDATE documents SET state = 'failed', problem = $2 WHERE id = $1", ct, documentId, problem);
+
+    /// <summary>Lets the pages that are still unread be read again, or all of them when nothing was found the first time.</summary>
+    public async Task<bool> RetryScanAsync(Guid agentId, Guid documentId, CancellationToken ct) => (await QueryAsync("""
+        WITH retried AS (
+            UPDATE documents SET state = 'reading', problem = '' WHERE id = $1 AND agent_id = $2 AND state = 'failed' RETURNING id),
+        emptied AS (
+            UPDATE document_pages SET content = NULL WHERE document_id IN (SELECT id FROM retried)
+                AND NOT EXISTS (SELECT 1 FROM document_pages WHERE document_id = $1 AND content <> ''))
+        SELECT id FROM retried
+        """, r => r.GetGuid(0), ct, documentId, agentId)).Count > 0;
+
+    /// <summary>Replaces what can be searched with the passages of the complete text.</summary>
+    public async Task FinishScanAsync(Guid documentId, string embeddingModel, IReadOnlyList<(string Text, ReadOnlyMemory<float> Vector)> chunks, CancellationToken ct)
+    {
+        await using var connection = await db.OpenConnectionAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+        await using var update = Command("UPDATE documents SET state = 'ready', problem = '', embedding_model = $2 WHERE id = $1", [documentId, embeddingModel]);
+        update.Connection = connection;
+        if (await update.ExecuteNonQueryAsync(ct) == 0) return; // Deleted in the meantime.
+        await using var clear = Command("DELETE FROM chunks WHERE document_id = $1", [documentId]);
+        clear.Connection = connection;
+        await clear.ExecuteNonQueryAsync(ct);
+        await InsertChunksAsync(connection, documentId, chunks, ct);
         await transaction.CommitAsync(ct);
     }
 

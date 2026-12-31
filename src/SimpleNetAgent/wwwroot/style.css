@@ -86,6 +86,7 @@ li button[aria-current=true] { background: var(--bg); border-color: var(--line);
 li .icon { padding: 5px 8px; color: inherit; text-decoration: none; }
 li.empty { color: var(--muted); font-size: 13px; }
 li .stale { color: var(--danger); }
+li button small { display: block; font-size: 12px; opacity: .8; }
 
 main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 #chat-bar { display: flex; gap: 8px; align-items: center; padding: 10px max(24px, calc(50% - 380px)); border-bottom: 1px solid var(--line); }

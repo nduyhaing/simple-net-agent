@@ -49,13 +49,14 @@ public static class AgentApi
             await store.DeleteAgentAsync(id, ct) ? Results.NoContent() : Results.NotFound());
 
         // The copy starts as a draft, so that nobody uses it before it is adjusted. Chats stay with the original.
-        agents.MapPost("/{id:guid}/copy", async (Guid id, Store store, CancellationToken ct) =>
+        agents.MapPost("/{id:guid}/copy", async (Guid id, Store store, PageReader reader, CancellationToken ct) =>
         {
             if (await store.FindAgentAsync(id, ct) is not { } original) return Results.NotFound();
             var name = original.Name.Length <= 90 ? original.Name : original.Name[..90].TrimEnd();
             var copy = original with { Id = Guid.NewGuid(), Name = $"{name} (copy)", Published = false };
             await store.SaveAgentAsync(copy, ct);
             await store.CopyDocumentsAsync(id, copy.Id, ct);
+            reader.Wake(); // In case some pages are still to be read.
             return Results.Ok(copy);
         });
 
@@ -65,11 +66,11 @@ public static class AgentApi
         agents.MapGet("/{id:guid}/documents", (Guid id, Store store, LlmConnection llm, CancellationToken ct) =>
             store.ListDocumentsAsync(id, llm.EmbeddingModel, ct));
 
-        agents.MapPost("/{id:guid}/documents/text", (Guid id, TextInput input, Store store, KnowledgeBase knowledge, CancellationToken ct) =>
-            AddTextAsync(id, input.Folder, store, knowledge, () => Task.FromResult((input.Name?.Trim() ?? "", input.Text ?? "")), ct));
+        agents.MapPost("/{id:guid}/documents/text", (Guid id, TextInput input, CurrentUser me, Store store, KnowledgeBase knowledge, CancellationToken ct) =>
+            AddTextAsync(id, me.Id, input.Folder, store, knowledge, () => Task.FromResult((input.Name?.Trim() ?? "", input.Text ?? "")), ct));
 
-        agents.MapPost("/{id:guid}/documents/page", (Guid id, PageInput input, Store store, KnowledgeBase knowledge, WebTools web, CancellationToken ct) =>
-            AddTextAsync(id, input.Folder, store, knowledge, async () =>
+        agents.MapPost("/{id:guid}/documents/page", (Guid id, PageInput input, CurrentUser me, Store store, KnowledgeBase knowledge, WebTools web, CancellationToken ct) =>
+            AddTextAsync(id, me.Id, input.Folder, store, knowledge, async () =>
             {
                 var address = input.Address?.Trim() ?? "";
                 var page = await web.ImportPageAsync(address, ct);
@@ -79,7 +80,7 @@ public static class AgentApi
 
         // The file is the request body and its name a header. Other websites cannot send such a request with
         // the user's cookie, which they could with a normal form upload.
-        agents.MapPost("/{id:guid}/documents", async (Guid id, HttpRequest request, Store store, KnowledgeBase knowledge, CancellationToken ct) =>
+        agents.MapPost("/{id:guid}/documents", async (Guid id, HttpRequest request, CurrentUser me, Store store, KnowledgeBase knowledge, PageReader reader, CancellationToken ct) =>
         {
             var name = Uri.UnescapeDataString(request.Headers["X-File-Name"].ToString()).Trim();
             if (name.Length is 0 or > 200)
@@ -96,8 +97,10 @@ public static class AgentApi
             try
             {
                 var content = file.ToArray();
-                var text = await Task.Run(() => DocumentReader.Read(name, content), ct);
-                return Results.Ok(new { Id = await knowledge.AddAsync(id, folder, name, content, text, ct) });
+                var (text, pages) = await Task.Run(() => DocumentReader.ReadWithScans(name, content), ct);
+                var added = await knowledge.AddAsync(id, me.Id, folder, name, content, text, pages, ct);
+                if (pages is not null) reader.Wake();
+                return Results.Ok(new { Id = added });
             }
             catch (FormatException ex)
             {
@@ -114,7 +117,9 @@ public static class AgentApi
         agents.MapGet("/{id:guid}/documents/{documentId:guid}/text", async (Guid id, Guid documentId, Store store, CancellationToken ct) =>
         {
             string text;
-            if (await store.ReadDocumentFileAsync(id, documentId, ct) is { } file)
+            if (await store.FindDocumentPagesAsync(id, documentId, ct) is { Count: > 0 } pages)
+                text = string.Join("\n\n", pages.Select((p, i) => p ?? $"[Page {i + 1} is not read yet.]").Where(p => p.Length > 0));
+            else if (await store.ReadDocumentFileAsync(id, documentId, ct) is { } file)
             {
                 try
                 {
@@ -132,6 +137,13 @@ public static class AgentApi
             return Results.Ok(new { Text = text.Length > MaxPreview ? text[..MaxPreview] : text, Shortened = text.Length > MaxPreview });
         });
 
+        agents.MapPost("/{id:guid}/documents/{documentId:guid}/read", async (Guid id, Guid documentId, Store store, PageReader reader, CancellationToken ct) =>
+        {
+            if (!await store.RetryScanAsync(id, documentId, ct)) return Results.NotFound();
+            reader.Wake();
+            return Results.NoContent();
+        });
+
         agents.MapPut("/{id:guid}/documents/{documentId:guid}/folder", async (Guid id, Guid documentId, FolderInput input, Store store, CancellationToken ct) =>
             CleanFolder(input.Folder) is not { } folder ? FolderTooLong()
             : await store.MoveDocumentAsync(id, documentId, folder, ct) ? Results.NoContent() : Results.NotFound());
@@ -142,7 +154,7 @@ public static class AgentApi
 
     /// <summary>Adds text that did not come as a file. The text itself becomes the file to download.</summary>
     private static async Task<IResult> AddTextAsync(
-        Guid agentId, string? folderInput, Store store, KnowledgeBase knowledge, Func<Task<(string Name, string Text)>> read, CancellationToken ct)
+        Guid agentId, Guid addedBy, string? folderInput, Store store, KnowledgeBase knowledge, Func<Task<(string Name, string Text)>> read, CancellationToken ct)
     {
         if (CleanFolder(folderInput) is not { } folder)
             return FolderTooLong();
@@ -153,7 +165,7 @@ public static class AgentApi
             var (title, raw) = await read();
             var text = DocumentReader.Clean(raw, "The text is empty.");
             var name = TextFileName(title);
-            return Results.Ok(new { Id = await knowledge.AddAsync(agentId, folder, name, Encoding.UTF8.GetBytes(text), text, ct) });
+            return Results.Ok(new { Id = await knowledge.AddAsync(agentId, addedBy, folder, name, Encoding.UTF8.GetBytes(text), text, null, ct) });
         }
         catch (FormatException ex)
         {
