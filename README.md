@@ -140,6 +140,13 @@ Ollama gives a model little room by default, so a local model reads only the fir
 text. The app says so when it cuts a file. To raise the limit, increase the context length in Ollama's settings
 and then `OLLAMA_ATTACHED_CHARACTERS`. Other services get up to 100,000 characters.
 
+## Speaking
+
+**Speak** writes what you say into the message box, so you can correct it before you send it. Choose the language under
+**Appearance**. The browser does the listening, not this app: most browsers send the sound to a service of their maker,
+such as Google or Microsoft, even when the model runs on your own computer. Browsers without this feature, such as
+Firefox, do not show the button. Outside this computer the microphone needs HTTPS.
+
 ## Long chats
 
 A model can read only so much at once. When a chat grows too long, the app writes a short summary of its older

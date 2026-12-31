@@ -1,4 +1,5 @@
 import { copyButton, render } from './markdown.js';
+import { canListen, listen } from './speech.js';
 
 const $ = id => document.getElementById(id);
 const state = { user: null, guest: false, guestChat: [], info: null, users: [], editingUserId: null, providers: [], editingProviderId: null, mcpServers: [], editingMcpId: null, skills: [], chats: [], agents: [], agentId: null, conversationId: null, editingId: null, reply: null, files: [] };
@@ -203,6 +204,7 @@ async function nameChat(id) {
 async function send() {
   const message = $('input').value.trim();
   if (!message || state.reply) return;
+  state.stopListening?.();
   const reply = state.reply = new AbortController();
   $('send').textContent = 'Stop';
   $('messages').querySelector('.welcome')?.remove();
@@ -1005,7 +1007,7 @@ $('preferences-form').onsubmit = guardForm($('preferences-form'), async data => 
   $('preferences-dialog').close();
 });
 $('open-look').onclick = () => {
-  for (const name of ['theme', 'accent']) $('look-form').elements[name].value = look.read(name);
+  for (const name of ['theme', 'accent', 'speech']) $('look-form').elements[name].value = look.read(name);
   $('look-dialog').showModal();
 };
 $('look-form').onchange = event => look.save(event.target.name, event.target.value);
@@ -1027,6 +1029,30 @@ $('composer').onsubmit = event => {
   if (state.reply) state.reply.abort();
   else guard(send)();
 };
+function speak() {
+  notify();
+  $('speak').textContent = 'Stop listening';
+  $('speak').setAttribute('aria-pressed', 'true');
+  state.stopListening = listen($('input'), look.read('speech'), problem => {
+    state.stopListening = null;
+    $('speak').textContent = 'Speak';
+    $('speak').setAttribute('aria-pressed', 'false');
+    if (problem) notify(problem);
+  });
+  $('input').focus();
+}
+$('speak').hidden = $('speech-language').hidden = !canListen();
+$('speak').onclick = guard(() => {
+  if (state.stopListening) return state.stopListening();
+  if (look.read('speechAccepted')) return speak();
+  $('speech-dialog').returnValue = '';
+  $('speech-dialog').showModal();
+});
+$('speech-dialog').onclose = guard(() => {
+  if ($('speech-dialog').returnValue !== 'yes') return;
+  look.save('speechAccepted', 'yes');
+  speak();
+});
 $('attach').onclick = () => $('attach-files').click();
 $('attach-files').onchange = () => {
   state.files = [...state.files, ...$('attach-files').files];

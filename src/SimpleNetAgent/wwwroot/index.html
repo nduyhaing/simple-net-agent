@@ -92,6 +92,7 @@
       <button id="attach" type="button" data-member>Attach</button>
       <input id="attach-files" type="file" multiple hidden accept=".pdf,.docx,.txt,.md,.csv,.json,.html,.xml,.log,.png,.jpg,.jpeg,.webp,.gif">
       <textarea id="input" rows="2" placeholder="Ask something. Enter sends, Shift+Enter adds a line." aria-label="Message"></textarea>
+      <button id="speak" type="button" hidden>Speak</button>
       <button id="send" class="primary">Send</button>
     </form>
   </main>
@@ -297,9 +298,33 @@
         <label data-accent="orange"><input type="radio" name="accent" value="orange"> Orange</label>
         <label data-accent="pink"><input type="radio" name="accent" value="pink"> Pink</label>
       </fieldset>
+      <label id="speech-language">Language you speak to the app
+        <select name="speech">
+          <option value="">Same as the browser</option>
+          <option value="vi-VN">Tiếng Việt</option>
+          <option value="en-US">English</option>
+          <option value="fr-FR">Français</option>
+          <option value="de-DE">Deutsch</option>
+          <option value="it-IT">Italiano</option>
+          <option value="es-ES">Español</option>
+          <option value="ja-JP">日本語</option>
+        </select>
+      </label>
       <div class="row">
         <span class="spacer"></span>
         <button class="primary">Close</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="speech-dialog">
+    <form method="dialog">
+      <h2>Speak instead of typing</h2>
+      <p>Your browser turns your words into text, not this app. Most browsers send the sound to a service of their maker for this, such as Google or Microsoft. Do not say anything that has to stay on this computer.</p>
+      <div class="row">
+        <span class="spacer"></span>
+        <button value="">Cancel</button>
+        <button value="yes" class="primary">Continue</button>
       </div>
     </form>
   </dialog>
