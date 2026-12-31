@@ -14,7 +14,8 @@ public static class ConversationApi
     public sealed record TitleInput(string? Title);
     public sealed record SearchInput(string? Text);
     public sealed record RatingInput(int Rating, string? Comment);
-    public sealed record ShareInput(int Days);
+    /// <param name="MessageId">An answer to share alone. Null shares the whole chat.</param>
+    public sealed record ShareInput(int Days, long? MessageId = null);
     public sealed record TokenInput(string? Token);
     public sealed record PreferencesInput(string? Text);
 
@@ -66,17 +67,25 @@ public static class ConversationApi
         }).RequireAuthorization(CurrentUser.AdminPolicy);
 
         chats.MapGet("/{id:guid}/shares", (Guid id, CurrentUser user, Store store, CancellationToken ct) =>
-            WithOwnAsync(id, user, store, ct, async _ => Results.Ok(await store.ListSharesAsync(id, ct))));
+            WithOwnAsync(id, user, store, ct, async _ => Results.Ok(await store.ListSharesAsync(user.Id, id, ct))));
 
         chats.MapPost("/{id:guid}/shares", (Guid id, ShareInput input, CurrentUser user, Store store, CancellationToken ct) =>
             WithOwnAsync(id, user, store, ct, async _ =>
             {
-                if (input.Days is < 1 or > 90) return Results.Problem("A link works for 1 to 90 days.", statusCode: 400);
+                if (WrongDays(input.Days) is { } wrong) return wrong;
                 var token = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+                if (input.MessageId is { } answer)
+                    return await store.CreateAnswerShareAsync(Guid.NewGuid(), Hash(token), id, answer, input.Days, ct) ? Results.Ok(new { Token = token }) : Results.NotFound();
                 return await store.CreateShareAsync(Guid.NewGuid(), Hash(token), id, input.Days, ct)
                     ? Results.Ok(new { Token = token })
                     : Results.Problem("This chat is still empty.", statusCode: 400);
             }));
+
+        app.MapGet("/api/shares", (CurrentUser user, Store store, CancellationToken ct) => store.ListSharesAsync(user.Id, null, ct)).RequireAuthorization();
+
+        app.MapPut("/api/shares/{id:guid}", async (Guid id, ShareInput input, CurrentUser user, Store store, CancellationToken ct) =>
+            WrongDays(input.Days) is { } wrong ? wrong
+            : await store.ExtendShareAsync(id, user.Id, input.Days, ct) ? Results.NoContent() : Results.NotFound()).RequireAuthorization();
 
         app.MapDelete("/api/shares/{id:guid}", async (Guid id, CurrentUser user, Store store, CancellationToken ct) =>
             await store.DeleteShareAsync(id, user.Id, ct) ? Results.NoContent() : Results.NotFound()).RequireAuthorization();
@@ -102,6 +111,9 @@ public static class ConversationApi
 
     private static async Task<IResult> WithOwnAsync(Guid id, CurrentUser user, Store store, CancellationToken ct, Func<ConversationRecord, Task<IResult>> action) =>
         await store.FindConversationAsync(id, ct) is { } chat && chat.OwnerId == user.Id ? await action(chat) : Results.NotFound();
+
+    private static IResult? WrongDays(int days) =>
+        days is < 1 or > 90 ? Results.Problem("A link works for 1 to 90 days.", statusCode: 400) : null;
 
     /// <summary>Only the hash is stored, so a leaked database does not open shared chats.</summary>
     private static byte[] Hash(string token) => SHA256.HashData(Encoding.UTF8.GetBytes(token));

@@ -137,6 +137,7 @@ function addActions(message) {
   row.append(copyButton(() => message.content));
   $('messages').append(row);
   if (!message.id) return; // Guests' answers are not stored, so they cannot be rated.
+  row.append(element('button', 'Share', { type: 'button', title: 'Share this answer', onclick: guard(() => openShare(message.id)) }));
   let current = message.rating;
   const buttons = [[1, 'Good'], [-1, 'Bad']].map(([value, label]) => {
     const button = element('button', label, { type: 'button', title: `${label} answer` });
@@ -343,15 +344,58 @@ async function searchChats() {
   });
 }
 
+/** One link in a list: until when it works, which can be changed, and a way to withdraw it. */
+function shareControls(form, share, reload) {
+  const until = element('select', '');
+  until.setAttribute('aria-label', 'How long this link works');
+  until.append(element('option', `Works until ${new Date(share.expiresAt).toLocaleString()}`, { value: '' }),
+    ...[[1, '1 day'], [7, '7 days'], [30, '30 days'], [90, '90 days']].map(([days, text]) => element('option', `Change to ${text} from now`, { value: days })));
+  until.onchange = guardForm(form, async () => {
+    await api(`/api/shares/${share.id}`, 'PUT', { days: Number(until.value) });
+    await reload();
+  });
+  const withdraw = removeButton('Withdraw this link', () => {});
+  withdraw.onclick = guardForm(form, async () => {
+    await api(`/api/shares/${share.id}`, 'DELETE');
+    $('share-link-row').hidden = true;
+    await reload();
+  });
+  return [until, withdraw];
+}
+
+/** @param answerId shares one answer; without it, the whole chat */
+async function openShare(answerId) {
+  state.sharedAnswer = answerId ?? null;
+  $('share-title').textContent = answerId ? 'Share this answer' : 'Share this chat';
+  $('share-text').textContent = answerId
+    ? 'Anyone with the link can read this answer and its question, without an account. The rest of the chat stays private.'
+    : 'Anyone with the link can read the chat as it is now, without an account. Later messages stay private.';
+  $('share-link-row').hidden = true;
+  $('share-form').querySelector('.error').hidden = true;
+  await loadShares();
+  $('share-dialog').showModal();
+}
+
 async function loadShares() {
   const shares = await api(`/api/conversations/${state.conversationId}/shares`);
   fillList($('shares'), shares, 'No links yet', share => {
     const row = element('li', '');
-    row.append(element('span', `Works until ${new Date(share.expiresAt).toLocaleString()}`), removeButton('Withdraw this link', async () => {
-      await api(`/api/shares/${share.id}`, 'DELETE');
-      $('share-link-row').hidden = true;
-      await loadShares();
-    }));
+    row.append(...shareControls($('share-form'), share, loadShares));
+    if (share.answerOnly) row.append(element('small', 'one answer'));
+    return row;
+  });
+}
+
+async function loadAllShares() {
+  fillList($('all-shares'), await api('/api/shares'), 'You share nothing at the moment.', share => {
+    const row = element('li', '', { className: 'share' });
+    const open = element('button', share.title, { type: 'button', title: `Open the chat "${share.title}"`, onclick: guardForm($('shares-form'), async () => {
+      if (share.agentId !== state.agentId) await selectAgent(share.agentId);
+      await openChat(share.conversationId);
+      $('shares-dialog').close();
+    }) });
+    open.append(element('small', share.answerOnly ? 'One answer' : 'Whole chat'));
+    row.append(open, ...shareControls($('shares-form'), share, loadAllShares));
     return row;
   });
 }
@@ -982,15 +1026,16 @@ $('rename-chat').onclick = guard(async () => {
   await api(`/api/conversations/${state.conversationId}`, 'PUT', { title });
   await loadChats();
 });
-$('share-chat').onclick = guard(async () => {
-  $('share-link-row').hidden = true;
-  $('share-form').querySelector('.error').hidden = true;
-  await loadShares();
-  $('share-dialog').showModal();
+$('share-chat').onclick = guard(() => openShare());
+$('open-shares').onclick = guard(async () => {
+  $('shares-form').querySelector('.error').hidden = true;
+  await loadAllShares();
+  $('shares-dialog').showModal();
 });
+$('close-shares').onclick = () => $('shares-dialog').close();
 $('close-share').onclick = () => $('share-dialog').close();
 $('share-form').onsubmit = guardForm($('share-form'), async data => {
-  const { token } = await api(`/api/conversations/${state.conversationId}/shares`, 'POST', { days: Number(data.get('days')) });
+  const { token } = await api(`/api/conversations/${state.conversationId}/shares`, 'POST', { days: Number(data.get('days')), messageId: state.sharedAnswer });
   $('share-link').value = `${location.origin}/shared.html#${token}`;
   $('share-link-row').hidden = false;
   $('share-link').select();

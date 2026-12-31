@@ -171,7 +171,8 @@ agent who can use it, also for several people at once under **Roles**: everyone 
 
 - Chats are private to their owner. Administrators cannot open them in the app; they see ratings, comments and
   token counts.
-- A share link shows a chat as it was when the link was made. It expires, and its owner can withdraw it.
+- A share link shows a chat as it was when the link was made, or a single answer with its question. **Shared links**
+  lists all your links; there you can withdraw them or change when they expire.
 - Guests' chats are not stored. Behind Docker all guests look like one address, so they share one limit.
 - API keys and access tokens are stored encrypted and never sent back to the browser.
 

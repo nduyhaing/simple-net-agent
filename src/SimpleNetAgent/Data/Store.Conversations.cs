@@ -11,7 +11,8 @@ public sealed record Attachment(string Name, string? MediaType, byte[] Content);
 
 public sealed record SearchHit(Guid ConversationId, Guid AgentId, string Title, string Excerpt, DateTime UpdatedAt);
 
-public sealed record ShareRecord(Guid Id, DateTime CreatedAt, DateTime ExpiresAt);
+/// <param name="AnswerOnly">True when the link shows one answer with its question instead of the chat.</param>
+public sealed record ShareRecord(Guid Id, DateTime CreatedAt, DateTime ExpiresAt, bool AnswerOnly, Guid ConversationId, Guid AgentId, string Title);
 
 public sealed record SharedMessage(string Role, string Content);
 
@@ -40,6 +41,8 @@ public sealed partial class Store
             last_message_id bigint NOT NULL,
             expires_at timestamptz NOT NULL,
             created_at timestamptz NOT NULL DEFAULT now());
+        -- Set for a link to a single answer: the question it belongs to.
+        ALTER TABLE shares ADD COLUMN IF NOT EXISTS first_message_id bigint;
         ALTER TABLE users ADD COLUMN IF NOT EXISTS preferences text NOT NULL DEFAULT '';
         """;
 
@@ -170,9 +173,25 @@ public sealed partial class Store
         SELECT $1, $2, $3, max(id), now() + make_interval(days => $4) FROM messages WHERE conversation_id = $3 HAVING max(id) IS NOT NULL
         """, ct, id, tokenHash, conversationId, days) > 0;
 
-    public Task<List<ShareRecord>> ListSharesAsync(Guid conversationId, CancellationToken ct) =>
-        QueryAsync("SELECT id, created_at, expires_at FROM shares WHERE conversation_id = $1 AND expires_at > now() ORDER BY created_at",
-            r => new ShareRecord(r.GetGuid(0), r.GetDateTime(1), r.GetDateTime(2)), ct, conversationId);
+    /// <summary>Shares one answer together with its question. Returns false when the chat has no such answer.</summary>
+    public async Task<bool> CreateAnswerShareAsync(Guid id, byte[] tokenHash, Guid conversationId, long answerId, int days, CancellationToken ct) => await ExecuteAsync("""
+        INSERT INTO shares (id, token_hash, conversation_id, first_message_id, last_message_id, expires_at)
+        SELECT $1, $2, $3, (SELECT max(q.id) FROM messages q WHERE q.conversation_id = $3 AND q.role = 'user' AND q.id < m.id), m.id, now() + make_interval(days => $5)
+        FROM messages m WHERE m.id = $4 AND m.conversation_id = $3 AND m.role = 'assistant'
+        """, ct, id, tokenHash, conversationId, answerId, days) > 0;
+
+    /// <summary>The links that still work, of one chat or of all chats of their owner.</summary>
+    public Task<List<ShareRecord>> ListSharesAsync(Guid ownerId, Guid? conversationId, CancellationToken ct) => QueryAsync("""
+        SELECT s.id, s.created_at, s.expires_at, s.first_message_id IS NOT NULL, c.id, c.agent_id, c.title
+        FROM shares s JOIN conversations c ON c.id = s.conversation_id
+        WHERE c.owner_id = $1 AND ($2::uuid IS NULL OR c.id = $2::uuid) AND s.expires_at > now() ORDER BY s.created_at DESC
+        """, r => new ShareRecord(r.GetGuid(0), r.GetDateTime(1), r.GetDateTime(2), r.GetBoolean(3), r.GetGuid(4), r.GetGuid(5), r.GetString(6)), ct, ownerId, conversationId);
+
+    /// <summary>Lets a link that still works end so many days from now.</summary>
+    public async Task<bool> ExtendShareAsync(Guid id, Guid ownerId, int days, CancellationToken ct) => await ExecuteAsync("""
+        UPDATE shares s SET expires_at = now() + make_interval(days => $3) FROM conversations c
+        WHERE s.id = $1 AND c.id = s.conversation_id AND c.owner_id = $2 AND s.expires_at > now()
+        """, ct, id, ownerId, days) > 0;
 
     public async Task<bool> DeleteShareAsync(Guid id, Guid ownerId, CancellationToken ct) => await ExecuteAsync("""
         DELETE FROM shares s USING conversations c WHERE s.id = $1 AND c.id = s.conversation_id AND c.owner_id = $2
@@ -181,12 +200,14 @@ public sealed partial class Store
     public async Task<(string Title, List<SharedMessage> Messages)?> OpenShareAsync(byte[] tokenHash, CancellationToken ct)
     {
         var found = await QueryAsync("""
-            SELECT c.id, c.title, s.last_message_id FROM shares s JOIN conversations c ON c.id = s.conversation_id
+            SELECT c.id, c.title, s.last_message_id, coalesce(s.first_message_id, 0) FROM shares s JOIN conversations c ON c.id = s.conversation_id
             WHERE s.token_hash = $1 AND s.expires_at > now()
-            """, r => (Id: r.GetGuid(0), Title: r.GetString(1), Last: r.GetInt64(2)), ct, tokenHash);
+            """, r => (Id: r.GetGuid(0), Title: r.GetString(1), Last: r.GetInt64(2), First: r.GetInt64(3)), ct, tokenHash);
         if (found is not [var share]) return null;
-        return (share.Title, await QueryAsync("SELECT role, content FROM messages WHERE conversation_id = $1 AND id <= $2 ORDER BY id",
-            r => new SharedMessage(r.GetString(0), r.GetString(1)), ct, share.Id, share.Last));
+        // The title can tell what the rest of the chat is about, so a single answer goes without it.
+        return (share.First > 0 ? "Shared answer" : share.Title, await QueryAsync(
+            "SELECT role, content FROM messages WHERE conversation_id = $1 AND id BETWEEN $2 AND $3 ORDER BY id",
+            r => new SharedMessage(r.GetString(0), r.GetString(1)), ct, share.Id, share.First, share.Last));
     }
 
     // ---- Preferences ----

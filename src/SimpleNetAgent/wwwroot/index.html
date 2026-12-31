@@ -70,6 +70,7 @@
     <h2 id="me"></h2>
     <div class="row">
       <button id="open-preferences" type="button">Preferences</button>
+      <button id="open-shares" type="button">Shared links</button>
       <button id="open-password" type="button">Password</button>
       <button id="open-second" type="button">Two-step sign-in</button>
       <button id="sign-out" type="button">Sign out</button>
@@ -245,8 +246,8 @@
 
   <dialog id="share-dialog">
     <form id="share-form">
-      <h2>Share this chat</h2>
-      <p>Anyone with the link can read the chat as it is now, without an account. Later messages stay private.</p>
+      <h2 id="share-title"></h2>
+      <p id="share-text"></p>
       <ul id="shares"></ul>
       <label>The link works for
         <select name="days">
@@ -261,6 +262,19 @@
         <span class="spacer"></span>
         <button id="close-share" type="button">Close</button>
         <button class="primary">Create link</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="shares-dialog">
+    <form id="shares-form">
+      <h2>Shared links</h2>
+      <p>Everybody who has one of these links can read what it shows. For safety, the app cannot show a link again. If you lost one, withdraw it and create another.</p>
+      <ul id="all-shares"></ul>
+      <p class="error" role="alert" hidden></p>
+      <div class="row">
+        <span class="spacer"></span>
+        <button id="close-shares" type="button">Close</button>
       </div>
     </form>
   </dialog>
