@@ -87,6 +87,19 @@ public static class AccountApi
             return Results.NoContent();
         }).RequireAuthorization().RequireRateLimiting(AuthRegistration.SignInLimit);
 
+        // Deletes the chats, ratings and links of this person as well. Token counts stay, without the name.
+        app.MapPost("/api/account/delete", async (TwoFactorInput input, CurrentUser me, HttpContext http, Store store, TwoFactor twoFactor, PasswordHasher<string> hasher, CancellationToken ct) =>
+        {
+            if (await store.FindUserAsync(me.Id, ct) is not { } user) return Results.NotFound();
+            if (!Matches(hasher, user, input.Password)) return Results.Problem("The password is wrong.", statusCode: 400);
+            if (user.TwoFactorSecret is not null && await twoFactor.ProblemAsync(user, input.Code, ct) is { } wrong)
+                return Results.Problem(wrong, statusCode: 400, extensions: new Dictionary<string, object?> { ["needsCode"] = true });
+            if (!await store.LeaveAsync(me.Id, ct))
+                return Results.Problem("You are the only administrator. Make somebody else an administrator first.", statusCode: 409);
+            await http.SignOutAsync();
+            return Results.NoContent();
+        }).RequireAuthorization().RequireRateLimiting(AuthRegistration.SignInLimit);
+
         var second = app.MapGroup("/api/two-factor").RequireAuthorization();
 
         second.MapGet("/", async (CurrentUser me, Store store, CancellationToken ct) => new

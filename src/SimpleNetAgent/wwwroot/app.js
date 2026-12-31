@@ -1097,6 +1097,21 @@ $('open-second').onclick = guard(async () => {
 });
 $('close-second').onclick = () => $('second-dialog').close();
 $('second-dialog').onclose = () => showSecond('start'); // Leaves no key or recovery code in the page.
+$('open-leave').onclick = () => {
+  $('password-dialog').close();
+  $('leave-form').reset();
+  $('leave-form').querySelector('.error').hidden = true;
+  $('leave-code').hidden = true;
+  $('leave-dialog').showModal();
+};
+$('close-leave').onclick = () => $('leave-dialog').close();
+$('leave-form').onsubmit = guardForm($('leave-form'), async data => {
+  await api('/api/account/delete', 'POST', { password: data.get('password'), code: data.get('code') }).catch(error => {
+    if (error.needsCode) $('leave-code').hidden = false;
+    throw error;
+  });
+  location.reload();
+});
 $('close-password').onclick = () => $('password-dialog').close();
 $('password-form').onsubmit = guardForm($('password-form'), async data => {
   await api('/api/password', 'POST', { current: data.get('current'), new: data.get('new') });

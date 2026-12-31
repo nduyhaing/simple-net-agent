@@ -93,6 +93,11 @@ public sealed partial class Store
     public async Task<bool> DeleteUserAsync(Guid id, CancellationToken ct) =>
         await ExecuteAsync("DELETE FROM users WHERE id = $1", ct, id) > 0;
 
+    /// <summary>For people who delete themselves. Returns false for the last administrator who can still sign in.</summary>
+    public async Task<bool> LeaveAsync(Guid id, CancellationToken ct) => await ExecuteAsync("""
+        DELETE FROM users WHERE id = $1 AND (NOT is_admin OR EXISTS (SELECT 1 FROM users WHERE id <> $1 AND is_admin AND NOT disabled))
+        """, ct, id) > 0;
+
     // ---- Second step ----
 
     /// <summary>Turns the second step on, or off with a null secret. The new stamp signs out every other session.</summary>

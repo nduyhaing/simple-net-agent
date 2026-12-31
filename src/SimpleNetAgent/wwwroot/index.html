@@ -414,9 +414,25 @@
       <label>New password <input name="new" type="password" required minlength="10" maxlength="200" autocomplete="new-password"></label>
       <p class="error" role="alert" hidden></p>
       <div class="row">
+        <button id="open-leave" type="button" class="danger">Delete my account</button>
         <span class="spacer"></span>
         <button id="close-password" type="button">Cancel</button>
         <button class="primary">Change password</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="leave-dialog">
+    <form id="leave-form">
+      <h2>Delete my account</h2>
+      <p>This deletes your account with all your chats, ratings and shared links at once. Nobody can bring them back. Agents and documents you added stay for the others.</p>
+      <label>Password <input name="password" type="password" required maxlength="200" autocomplete="current-password"></label>
+      <label id="leave-code" hidden>Code <input name="code" maxlength="40" autocomplete="one-time-code"></label>
+      <p class="error" role="alert" hidden></p>
+      <div class="row">
+        <span class="spacer"></span>
+        <button id="close-leave" type="button">Cancel</button>
+        <button class="danger">Delete my account</button>
       </div>
     </form>
   </dialog>
