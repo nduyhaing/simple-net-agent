@@ -1,4 +1,5 @@
 import { setPanels } from './cards.js';
+import { draw } from './graph.js';
 import { copyButton, render } from './markdown.js';
 import { canListen, listen } from './speech.js';
 
@@ -542,11 +543,46 @@ function documentDialog(kind) {
   });
 }
 
+// ---- Connections ----
+
+async function loadGraph() {
+  clearTimeout(state.graphTimer);
+  const { state: { passages, read, failed }, things } = await api(`/api/agents/${state.agentId}/graph`);
+  const left = passages - read - failed;
+  $('graph-state').textContent = [
+    !passages ? 'This agent has no documents yet.'
+      : left ? `${read} of ${passages} passages are read. The rest follows in the background.` : `${read} of ${passages} passages are read.`,
+    failed && `${failed} could not be read. Check that the model is running, then read everything again.`,
+    'A model finds these connections, so some may be wrong.',
+  ].filter(Boolean).join(' ');
+  $('graph-things').replaceChildren(...things.map(t => element('option', '', { value: t.name })));
+  if (!state.graphThing && things.length) await showThing(things[0].name);
+  if (!things.length) { $('graph-picture').replaceChildren(); $('graph-facts').replaceChildren(); }
+  if (left && $('graph-dialog').open) state.graphTimer = setTimeout(() => loadGraph().catch(() => {}), 5000);
+}
+
+async function showThing(name) {
+  const facts = await api(`/api/agents/${state.agentId}/graph/facts`, 'POST', { name });
+  $('graph-picture').replaceChildren();
+  if (!facts.length) return fillList($('graph-facts'), [], `Nothing is known about "${name}".`);
+  state.graphThing = name;
+  $('graph-find').value = name;
+  $('graph-picture').replaceChildren(draw(name, facts, (event, other) => guardForm($('graph-form'), () => showThing(other))(event)));
+  fillList($('graph-facts'), facts, '', fact => {
+    const row = element('li', '');
+    const text = element('span', `${fact.subject} ${fact.relation} ${fact.object}`);
+    text.append(element('small', fact.document));
+    row.append(text);
+    return row;
+  });
+}
+
 // ---- Agents ----
 
 async function selectAgent(id) {
   state.agentId = id;
   $('agent').value = id;
+  $('open-graph').hidden = !state.agents.find(a => a.id === id)?.graph;
   await openChat(null);
   await Promise.all([loadChats(), loadDocuments()]);
 }
@@ -627,6 +663,7 @@ async function editAgent(agent) {
   form.elements.maxTokens.value = agent?.maxTokens ?? '';
   form.elements.thinking.checked = agent?.thinking ?? false;
   form.elements.cards.checked = agent?.cards ?? false;
+  form.elements.graph.checked = agent?.graph ?? false;
   form.elements.access.value = agent?.access ?? 'members';
   form.elements.roles.value = agent?.roles.join(', ') ?? '';
   form.querySelector('.error').hidden = true;
@@ -652,6 +689,7 @@ async function saveAgent(data) {
     maxTokens: data.get('maxTokens') === '' ? null : Number(data.get('maxTokens')),
     thinking: data.has('thinking'),
     cards: data.has('cards'),
+    graph: data.has('graph'),
     access: data.get('access'),
     roles: splitRoles(data.get('roles')),
   });
@@ -1088,6 +1126,24 @@ $('rename-chat').onclick = guard(async () => {
   if (title === null) return;
   await api(`/api/conversations/${state.conversationId}`, 'PUT', { title });
   await loadChats();
+});
+$('open-graph').onclick = guard(async () => {
+  state.graphThing = null;
+  $('graph-form').reset();
+  $('graph-form').querySelector('.error').hidden = true;
+  $('graph-dialog').showModal();
+  await loadGraph();
+});
+$('close-graph').onclick = () => $('graph-dialog').close();
+$('graph-find').onchange = $('graph-form').onsubmit = guardForm($('graph-form'), async () => {
+  const name = $('graph-find').value.trim();
+  if (name && name !== state.graphThing) await showThing(name);
+});
+$('reset-graph').onclick = guardForm($('graph-form'), async () => {
+  if (!confirm('Forget all connections of this agent and let the model read its documents again?')) return;
+  await api(`/api/agents/${state.agentId}/graph`, 'DELETE');
+  state.graphThing = null;
+  await loadGraph();
 });
 $('messages').addEventListener('ask', guard(event => answerPanel(event.detail)));
 $('share-chat').onclick = guard(() => openShare());

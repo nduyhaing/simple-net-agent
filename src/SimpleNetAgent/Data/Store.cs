@@ -65,6 +65,7 @@ public sealed partial class Store(NpgsqlDataSource db)
     public async Task InitializeAsync(CancellationToken ct = default)
     {
         await ExecuteAsync(Schema, ct);
+        await ExecuteAsync(GraphSchema, ct);
         await ExecuteAsync(UserSchema, ct);
         await ExecuteAsync(SettingsSchema, ct);
         await ExecuteAsync(ProviderSchema, ct);
@@ -83,7 +84,7 @@ public sealed partial class Store(NpgsqlDataSource db)
 
     // ---- Agents ----
 
-    private const string AgentColumns = "id, name, description, instructions, tools, helpers, access, roles, provider_id, model, temperature, mcp_servers, skills, thinking, max_tokens, published, mcp_tools, cards";
+    private const string AgentColumns = "id, name, description, instructions, tools, helpers, access, roles, provider_id, model, temperature, mcp_servers, skills, thinking, max_tokens, published, mcp_tools, cards, graph";
 
     public Task<List<AgentRecord>> ListAgentsAsync(CancellationToken ct) =>
         QueryAsync($"SELECT {AgentColumns} FROM agents ORDER BY created_at, id", ReadAgent, ct);
@@ -92,12 +93,12 @@ public sealed partial class Store(NpgsqlDataSource db)
         (await QueryAsync($"SELECT {AgentColumns} FROM agents WHERE id = $1", ReadAgent, ct, id)).FirstOrDefault();
 
     public Task SaveAgentAsync(AgentRecord a, CancellationToken ct) => ExecuteAsync("""
-        INSERT INTO agents (id, name, description, instructions, tools, helpers, access, roles, provider_id, model, temperature, mcp_servers, skills, thinking, max_tokens, published, mcp_tools, cards)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+        INSERT INTO agents (id, name, description, instructions, tools, helpers, access, roles, provider_id, model, temperature, mcp_servers, skills, thinking, max_tokens, published, mcp_tools, cards, graph)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
         ON CONFLICT (id) DO UPDATE SET name = $2, description = $3, instructions = $4, tools = $5, helpers = $6, access = $7, roles = $8,
-            provider_id = $9, model = $10, temperature = $11, mcp_servers = $12, skills = $13, thinking = $14, max_tokens = $15, published = $16, mcp_tools = $17, cards = $18
+            provider_id = $9, model = $10, temperature = $11, mcp_servers = $12, skills = $13, thinking = $14, max_tokens = $15, published = $16, mcp_tools = $17, cards = $18, graph = $19
         """, ct, a.Id, a.Name, a.Description, a.Instructions, a.Tools, a.Helpers, a.Access, a.Roles, a.ProviderId, a.Model, a.Temperature,
-        a.McpServers ?? [], a.Skills ?? [], a.Thinking, a.MaxTokens, a.Published, a.McpTools ?? [], a.Cards);
+        a.McpServers ?? [], a.Skills ?? [], a.Thinking, a.MaxTokens, a.Published, a.McpTools ?? [], a.Cards, a.Graph);
 
     public async Task<bool> DeleteAgentAsync(Guid id, CancellationToken ct) =>
         await ExecuteAsync("DELETE FROM agents WHERE id = $1", ct, id) > 0;
@@ -114,7 +115,12 @@ public sealed partial class Store(NpgsqlDataSource db)
             """, toAgentId);
         await RunAsync("INSERT INTO document_files (document_id, content) SELECT new_id, content FROM document_files JOIN copies ON old_id = document_id");
         await RunAsync("INSERT INTO document_pages (document_id, page, content) SELECT new_id, page, content FROM document_pages JOIN copies ON old_id = document_id");
-        await RunAsync("INSERT INTO chunks (document_id, position, content, embedding) SELECT new_id, position, content, embedding FROM chunks JOIN copies ON old_id = document_id");
+        await RunAsync("INSERT INTO chunks (document_id, position, content, embedding, graphed) SELECT new_id, position, content, embedding, graphed FROM chunks JOIN copies ON old_id = document_id");
+        await RunAsync("""
+            INSERT INTO facts (document_id, position, subject, relation, object, subject_key, object_key)
+            SELECT new_id, f.position, subject, relation, object, subject_key, object_key
+            FROM facts f JOIN copies ON old_id = f.document_id JOIN chunks c ON c.document_id = new_id AND c.position = f.position WHERE c.graphed
+            """);
         await transaction.CommitAsync(ct);
 
         async Task RunAsync(string sql, params object?[] args)
@@ -262,10 +268,10 @@ public sealed partial class Store(NpgsqlDataSource db)
                 SELECT document_id, position,
                        (coalesce(1.0 / (60 + m.place), 0) + coalesce(1.0 / (60 + w.place), 0))::float8 AS score
                 FROM by_meaning m FULL JOIN by_words w USING (document_id, position))
-            SELECT name, content, score
+            SELECT name, content, score, document_id, position
             FROM ranked JOIN candidates USING (document_id, position) ORDER BY score DESC LIMIT $5
             """,
-            r => new Passage(r.GetString(0), r.GetString(1), r.GetDouble(2)), ct, agentId, embeddingModel, ToLiteral(vector), query, limit);
+            r => new Passage(r.GetString(0), r.GetString(1), r.GetDouble(2), r.GetGuid(3), r.GetInt32(4)), ct, agentId, embeddingModel, ToLiteral(vector), query, limit);
 
     // ---- Plumbing ----
 
@@ -275,7 +281,7 @@ public sealed partial class Store(NpgsqlDataSource db)
     private static AgentRecord ReadAgent(NpgsqlDataReader r) =>
         new(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetFieldValue<string[]>(4), r.GetFieldValue<Guid[]>(5), r.GetString(6), r.GetFieldValue<string[]>(7),
             r.IsDBNull(8) ? null : r.GetGuid(8), r.IsDBNull(9) ? null : r.GetString(9), r.IsDBNull(10) ? null : r.GetFloat(10), r.GetFieldValue<Guid[]>(11), r.GetFieldValue<Guid[]>(12), r.GetBoolean(13),
-            r.IsDBNull(14) ? null : r.GetInt32(14), r.GetBoolean(15), r.GetFieldValue<string[]>(16), r.GetBoolean(17));
+            r.IsDBNull(14) ? null : r.GetInt32(14), r.GetBoolean(15), r.GetFieldValue<string[]>(16), r.GetBoolean(17), r.GetBoolean(18));
 
     private static NpgsqlCommand Command(string sql, object?[] args)
     {

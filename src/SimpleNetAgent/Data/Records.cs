@@ -4,15 +4,16 @@ namespace SimpleNetAgent.Data;
 /// <param name="Published">False for a draft, which only administrators can use.</param>
 /// <param name="McpTools">Entries of the form "server id/tool". A server without any entry gives the agent all its tools.</param>
 /// <param name="Cards">Lets the agent put cards and forms into its answers.</param>
+/// <param name="Graph">Lets a model look for connections between things in the documents, which search then uses too.</param>
 /// <param name="MaxTokens">The longest answer, thoughts included. Null leaves it to the model.</param>
 public sealed record AgentRecord(
     Guid Id, string Name, string Description, string Instructions, string[] Tools, Guid[] Helpers, string Access, string[] Roles,
     Guid? ProviderId = null, string? Model = null, float? Temperature = null, Guid[]? McpServers = null, Guid[]? Skills = null, bool Thinking = false, int? MaxTokens = null, bool Published = true, string[]? McpTools = null,
-    bool Cards = false);
+    bool Cards = false, bool Graph = false);
 
 public sealed record AgentInput(
     string? Name, string? Description, string? Instructions, string[]? Tools, Guid[]? Helpers, string? Access, string[]? Roles,
-    Guid? ProviderId, string? Model, float? Temperature, Guid[]? McpServers, Guid[]? Skills, bool? Thinking, int? MaxTokens, bool? Published, string[]? McpTools, bool? Cards);
+    Guid? ProviderId, string? Model, float? Temperature, Guid[]? McpServers, Guid[]? Skills, bool? Thinking, int? MaxTokens, bool? Published, string[]? McpTools, bool? Cards, bool? Graph);
 
 public sealed record ConversationRecord(Guid Id, Guid AgentId, Guid? OwnerId, string Title, DateTime UpdatedAt);
 
@@ -33,4 +34,4 @@ public static class ScanState
 
 public sealed record ScanRecord(Guid DocumentId, Guid AgentId, Guid UserId);
 
-public sealed record Passage(string Document, string Text, double Score);
+public sealed record Passage(string Document, string Text, double Score, Guid DocumentId, int Position);

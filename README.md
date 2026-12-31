@@ -14,6 +14,7 @@ Azure OpenAI and other model services.
 - **Skills**: written instructions an agent opens when a task needs them.
 - **Knowledge** from PDF, Word and text files, scans and pictures, web pages and pasted text, found by meaning and by
   exact words.
+- **Connections**: a knowledge graph of the people, places and terms in the documents.
 - **Drafts and copies**: prepare an agent before others see it, or start from a copy of another one.
 - **Long chats** stay usable: their older part is summarized for the model.
 - **Chat** with streaming replies, attached files and pictures, automatic titles, history, search, ratings,
@@ -38,7 +39,7 @@ flowchart LR
 ```
 
 One app and one database. The app serves the web page, runs the agents and searches the documents.
-PostgreSQL holds everything else: accounts, agents, chats, documents and their vectors.
+PostgreSQL holds everything else: accounts, agents, chats, documents, their vectors and connections.
 
 ## Technologies
 
@@ -244,6 +245,21 @@ restart. If it fails, click the document and choose **Try again**.
 - Models can misread a scan, above all handwriting, tables and poor copies. Click the document to compare the text
   before you rely on it.
 
+### Connections
+
+Search finds passages that resemble the question. It misses answers spread over several documents, such as "which city
+does the head of Orion work in?", when one file names the head and another the city. For an agent with **Find
+connections between things in the documents**, its model reads every passage and notes who or what is connected and how.
+A search then also returns the connections that lead away from the question and the passages found.
+
+**Connections** next to the documents shows them as a picture and a list. They are stored in the same database.
+
+- The model reads each passage, about 150 words, once. With a local model on the processor alone that takes roughly 10 to 30
+  seconds each, so hours for a long book, and chats wait in between. With a paid service it costs tokens, which
+  **Statistics** counts. It is off unless you turn it on.
+- Only things named in the passage are kept, but a model can still connect them wrongly. A larger model does better;
+  **Read everything again** starts over after you change it.
+
 ## Tools
 
 | Tool | Notes |
@@ -317,7 +333,7 @@ dotnet run --project src/SimpleNetAgent
 | `Api` | HTTP endpoints and reply streaming |
 | `Auth` | Accounts, sessions, limits and access rules |
 | `Data` | PostgreSQL schema and queries |
-| `Knowledge` | Reading, splitting, embedding and searching documents |
+| `Knowledge` | Reading, splitting, embedding and searching documents, and finding connections |
 | `Llm` | Model providers and token counting |
 | `wwwroot` | Web page |
 

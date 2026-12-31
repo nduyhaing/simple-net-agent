@@ -14,6 +14,7 @@ public static class AgentApi
 
     public sealed record FolderInput(string? Folder);
     public sealed record TextInput(string? Name, string? Text, string? Folder);
+    public sealed record ThingInput(string? Name);
     public sealed record PageInput(string? Address, string? Folder);
 
     public static void MapAgentApi(this IEndpointRouteBuilder app)
@@ -144,6 +145,19 @@ public static class AgentApi
             return Results.NoContent();
         });
 
+        agents.MapGet("/{id:guid}/graph", async (Guid id, Store store, CancellationToken ct) =>
+            new { State = await store.GetGraphStateAsync(id, ct), Things = await store.ListGraphThingsAsync(id, ct) });
+
+        agents.MapPost("/{id:guid}/graph/facts", (Guid id, ThingInput input, Store store, CancellationToken ct) =>
+            store.ListFactsAboutAsync(id, input.Name ?? "", ct));
+
+        // For a new model, which may find other connections.
+        agents.MapDelete("/{id:guid}/graph", async (Guid id, Store store, CancellationToken ct) =>
+        {
+            await store.ResetGraphAsync(id, ct);
+            return Results.NoContent();
+        });
+
         agents.MapPut("/{id:guid}/documents/{documentId:guid}/folder", async (Guid id, Guid documentId, FolderInput input, Store store, CancellationToken ct) =>
             CleanFolder(input.Folder) is not { } folder ? FolderTooLong()
             : await store.MoveDocumentAsync(id, documentId, folder, ct) ? Results.NoContent() : Results.NotFound());
@@ -227,7 +241,7 @@ public static class AgentApi
 
         var agent = new AgentRecord(id, input.Name.Trim(), input.Description?.Trim() ?? "", input.Instructions?.Trim() ?? "",
             [.. tools.Distinct()], [.. (input.Helpers ?? []).Where(h => h != id).Distinct()], access, AccountApi.CleanRoles(input.Roles),
-            provider?.Id, provider is null ? null : input.Model, input.Temperature, mcpServers, skills, input.Thinking ?? false, input.MaxTokens, input.Published ?? true, mcpTools, input.Cards ?? false);
+            provider?.Id, provider is null ? null : input.Model, input.Temperature, mcpServers, skills, input.Thinking ?? false, input.MaxTokens, input.Published ?? true, mcpTools, input.Cards ?? false, input.Graph ?? false);
         await store.SaveAgentAsync(agent, ct);
         return Results.Ok(agent);
     }

@@ -21,6 +21,7 @@ builder.Services.AddLlm(builder.Configuration);
 builder.Services.AddSingleton<KnowledgeBase>();
 builder.Services.AddSingleton<PageReader>();
 builder.Services.AddHostedService(services => services.GetRequiredService<PageReader>());
+builder.Services.AddHostedService<GraphReader>();
 builder.Services.AddSingleton<WebTools>();
 builder.Services.AddSingleton<ToolBox>();
 builder.Services.AddSingleton<McpConnector>();

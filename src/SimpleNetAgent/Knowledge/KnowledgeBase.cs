@@ -36,4 +36,8 @@ public sealed class KnowledgeBase(Store store, IEmbeddingGenerator<string, Embed
         var vector = await embedder.GenerateVectorAsync(query, cancellationToken: ct);
         return await store.SearchAsync(agentId, llm.EmbeddingModel, query, vector, limit: 4, ct);
     }
+
+    /// <summary>Connections from elsewhere in the documents that belong to the question or to the passages found for it.</summary>
+    public Task<List<FoundFact>> SearchFactsAsync(Guid agentId, string query, IReadOnlyList<Passage> passages, CancellationToken ct) =>
+        store.SearchFactsAsync(agentId, llm.EmbeddingModel, query, passages, limit: 20, ct);
 }

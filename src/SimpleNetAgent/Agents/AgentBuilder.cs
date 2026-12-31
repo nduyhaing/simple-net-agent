@@ -88,7 +88,7 @@ public sealed class AgentBuilder(
     {
         List<AITool> tools = [.. agent.Tools.Where(toolBox.All.ContainsKey).Select(name => toolBox.All[name])];
         if ((await store.ListDocumentsAsync(agent.Id, llm.EmbeddingModel, ct)).Any(d => d.Searchable))
-            tools.Add(ToolBox.SearchDocuments(knowledge, agent.Id));
+            tools.Add(ToolBox.SearchDocuments(knowledge, agent.Id, agent.Graph));
 
         if (await SkillsOfAsync(agent, ct) is { Count: > 0 } skills)
             tools.AddRange(ToolBox.OpenSkills(store, skills));

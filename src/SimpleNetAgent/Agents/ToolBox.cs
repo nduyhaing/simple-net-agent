@@ -72,11 +72,14 @@ public sealed class ToolBox
         string Unknown(string name) => $"There is no skill called '{name}'. Skills: {string.Join(", ", skills.Select(s => s.Name))}";
     }
 
-    public static AIFunction SearchDocuments(KnowledgeBase knowledge, Guid agentId) => AIFunctionFactory.Create(
+    public static AIFunction SearchDocuments(KnowledgeBase knowledge, Guid agentId, bool withFacts) => AIFunctionFactory.Create(
         async ([Description("What to look for, in natural language")] string query, CancellationToken ct) =>
         {
             var passages = await knowledge.SearchAsync(agentId, query, ct);
-            return string.Join("\n\n", passages.Select(p => $"[{p.Document}]\n{p.Text}"));
+            var text = string.Join("\n\n", passages.Select(p => $"[{p.Document}]\n{p.Text}"));
+            if (!withFacts || await knowledge.SearchFactsAsync(agentId, query, passages, ct) is not { Count: > 0 } facts) return text;
+            return text + "\n\nFacts from other parts of the documents that may connect to the question:\n"
+                + string.Join('\n', facts.Select(f => $"- {f.Subject} {f.Relation} {f.Object} [{f.Document}]"));
         },
         SearchToolName,
         "Searches the documents uploaded for this agent and returns the most relevant passages.");

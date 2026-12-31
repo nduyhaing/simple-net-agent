@@ -50,6 +50,7 @@
     <label class="button" for="upload">Add files</label>
     <button id="open-page" type="button">Add web page</button>
     <button id="open-text" type="button">Add text</button>
+    <button id="open-graph" type="button" hidden>Connections</button>
     </div>
     <input id="upload" type="file" multiple accept=".pdf,.docx,.txt,.md,.csv,.json,.html,.xml,.log,.png,.jpg,.jpeg,.webp,.gif">
     </div>
@@ -109,6 +110,7 @@
       <label>Longest answer, in tokens <input name="maxTokens" type="number" min="50" max="100000" placeholder="Model default. 100 tokens are about 70 English words; thoughts count too."></label>
       <label><input name="thinking" type="checkbox"> Think before answering. Better for hard questions, but slower. Only for models that can.</label>
       <label><input name="cards" type="checkbox"> Answer with cards and forms where they help. Works best with larger models.</label>
+      <label><input name="graph" type="checkbox"> Find connections between things in the documents. The model reads every passage in the background, which takes long with a local one.</label>
       <fieldset><legend>Tools</legend><div id="tools"></div></fieldset>
       <fieldset><legend>MCP servers</legend><div id="agent-mcp"></div></fieldset>
       <fieldset><legend>Skills</legend><div id="agent-skills"></div></fieldset>
@@ -231,6 +233,23 @@
       <div class="row">
         <span class="spacer"></span>
         <button id="close-skills" type="button">Close</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="graph-dialog">
+    <form id="graph-form">
+      <h2>Connections</h2>
+      <p id="graph-state" class="activity"></p>
+      <label>Find a thing <input id="graph-find" type="search" list="graph-things" autocomplete="off" maxlength="200" placeholder="A person, place or term from the documents"></label>
+      <datalist id="graph-things"></datalist>
+      <div id="graph-picture"></div>
+      <ul id="graph-facts"></ul>
+      <p class="error" role="alert" hidden></p>
+      <div class="row">
+        <button id="reset-graph" type="button">Read everything again</button>
+        <span class="spacer"></span>
+        <button id="close-graph" type="button">Close</button>
       </div>
     </form>
   </dialog>
